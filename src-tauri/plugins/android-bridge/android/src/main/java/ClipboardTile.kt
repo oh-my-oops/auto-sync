@@ -16,6 +16,7 @@ class ClipboardTile : TileService() {
     override fun onClick() {
         val intent = Intent(this, ShareActivity::class.java)
             .setAction(ShareActivity.ACTION_SEND_CLIPBOARD)
+            .putExtra(ShareActivity.EXTRA_TILE_TOKEN, ShareActivity.tileToken)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= 34) {
             val pi = PendingIntent.getActivity(this, 1, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

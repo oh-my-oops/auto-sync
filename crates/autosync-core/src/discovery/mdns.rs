@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
-use super::{on_candidate, set_status, SourceState};
+use super::{on_announced, set_status, SourceState};
 use crate::node::Inner;
 
 pub const SERVICE: &str = "_autosync._tcp.local.";
@@ -54,10 +54,7 @@ pub async fn run(inner: Arc<Inner>) {
             }
             let port = svc.get_port();
             for ip in svc.get_addresses().iter().map(|s| s.to_ip_addr()) {
-                let addr = SocketAddr::new(ip, port);
-                let inner = inner.clone();
-                let peer_id = peer_id.clone();
-                tokio::spawn(async move { on_candidate(&inner, addr, Some(peer_id), "mdns").await });
+                on_announced(&inner, SocketAddr::new(ip, port), peer_id.clone(), "mdns");
             }
         }
     }

@@ -70,6 +70,13 @@ pub async fn pair_from_qr(state: State<'_, AppState>, payload: String) -> R<Pair
     state.node.pair_from_qr(&payload).await.map_err(e)
 }
 
+/// Our user compared the code of a pairing started here (`request_pair`).
+#[tauri::command]
+pub async fn confirm_pair(state: State<'_, AppState>, session: String, confirmed: bool) -> R<()> {
+    state.node.confirm_pair(&session, confirmed);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn respond_pair(state: State<'_, AppState>, session: String, accept: bool) {
     state.node.respond_pair(&session, accept);
@@ -130,9 +137,19 @@ pub fn cancel_transfer(state: State<'_, AppState>, id: String) {
 }
 
 #[tauri::command]
-pub fn open_folder(app: tauri::AppHandle, path: String) -> R<()> {
+pub fn open_folder(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> R<()> {
     use tauri_plugin_opener::OpenerExt;
-    std::fs::create_dir_all(&path).ok();
+    // Only folders the core itself reported: handing any path to the system
+    // opener would launch whatever it points at.
+    let wanted = PathBuf::from(&path);
+    let root = state.node.config().download_dir;
+    let known = wanted == root
+        || wanted == root.join("AutoSync")
+        || state.node.transfers().iter().any(|t| t.saved_to.as_deref() == Some(wanted.as_path()));
+    if !known {
+        return Err("không phải thư mục nhận file của AutoSync".into());
+    }
+    std::fs::create_dir_all(&wanted).ok();
     app.opener().open_path(path, None::<&str>).map_err(e)
 }
 

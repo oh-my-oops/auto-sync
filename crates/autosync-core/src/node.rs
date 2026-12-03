@@ -1,9 +1,9 @@
 //! `Node`: one running AutoSync device. The only entry point the app shell uses.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::future::select_ok;
@@ -15,17 +15,28 @@ use crate::client::{Client, ClientError};
 use crate::clipboard::{ClipboardBackend, MemoryClipboard};
 use crate::events::Event;
 use crate::identity::Identity;
-use crate::pairing::{decode_qr, encode_qr, pair_code, PairQr, PairRequestBody, PairResponseBody, PairSession, PendingPairs};
+use crate::pairing::{
+    decode_qr, encode_qr, new_nonce, pair_code, pair_commitment, parse_nonce, Outgoing, PairFinishBody, PairQr, PairResponseBody,
+    PairRevealAnswer, PairRevealBody, PairSession, PairStartAnswer, PairStartBody, PendingPairs,
+};
 use crate::peers::PeerRegistry;
 use crate::store::Store;
 use crate::types::{
-    now_millis, Config, Hello, KnownAddr, PairedPeer, PeerInfo, PeerView, Platform, Via, DEFAULT_PORT, PROTOCOL_VERSION,
+    now_millis, Config, Hello, KnownAddr, PairedPeer, PeerInfo, PeerView, Platform, Via, DEFAULT_PORT, PAIRING_MIN_PROTOCOL,
+    PROTOCOL_VERSION,
 };
+
+/// A certificate mismatch is reported once per device in this window: the
+/// packets that trigger the check can be sent by anyone on the network.
+const MISMATCH_WARN_EVERY: Duration = Duration::from_secs(600);
+
+/// How often `finish` is sent when no answer comes back at all.
+const FINISH_TRIES: u32 = 4;
 
 /// Delays; tests shorten them.
 #[derive(Debug, Clone)]
 pub struct Timing {
-    /// How long an incoming pairing request waits for the user (Req 3.3).
+    /// How long a pairing code stays valid while the users compare it (Req 3.3).
     pub pair_timeout: Duration,
     /// Connect/TLS/small-request timeout.
     pub request_timeout: Duration,
@@ -138,7 +149,7 @@ pub struct Inner {
     /// Wakes loops that read the config when settings change.
     pub config_changed: tokio::sync::Notify,
     events: broadcast::Sender<Event>,
-    warned: Mutex<HashSet<(String, SocketAddr)>>,
+    warned: Mutex<HashMap<String, Instant>>,
 }
 
 impl Inner {
@@ -196,6 +207,25 @@ impl Inner {
         Ok(())
     }
 
+    /// Removes a paired device (if it is one) and tells the UI.
+    pub fn forget_paired(&self, id: &str) -> Result<()> {
+        if let Some(p) = self.store.peer(id) {
+            self.store.remove_peer(id)?;
+            self.registry.set_paired(PeerInfo { device_id: p.device_id, name: p.name, platform: p.platform }, false);
+            self.emit(Event::PeersChanged);
+        }
+        Ok(())
+    }
+
+    fn first_mismatch(&self, id: &str) -> bool {
+        let mut w = self.warned.lock().unwrap();
+        if w.get(id).is_some_and(|t| t.elapsed() < MISMATCH_WARN_EVERY) {
+            return false;
+        }
+        w.insert(id.to_string(), Instant::now());
+        true
+    }
+
     /// Pinned hello to a known device at `addr`; updates registry and stored addresses.
     pub async fn probe(&self, id: &str, addr: SocketAddr, source: &str) -> Result<Hello, ClientError> {
         match self.client.hello(addr, Some(id)).await {
@@ -215,7 +245,7 @@ impl Inner {
                         }
                     }
                 }
-                self.warned.lock().unwrap().retain(|(w, _)| w != id);
+                self.warned.lock().unwrap().remove(id);
                 crate::clipboard::net::flush_pending(self, id, addr).await;
                 Ok(hello)
             }
@@ -223,7 +253,7 @@ impl Inner {
                 if self.registry.on_probe_failed(id, addr) {
                     self.emit(Event::PeersChanged);
                 }
-                if matches!(e, ClientError::CertMismatch) && self.warned.lock().unwrap().insert((id.to_string(), addr)) {
+                if matches!(e, ClientError::CertMismatch) && self.first_mismatch(id) {
                     let name = self.store.peer(id).map(|p| p.name).unwrap_or_else(|| id[..8.min(id.len())].to_string());
                     self.emit(Event::Warning {
                         code: "cert_mismatch".into(),
@@ -285,7 +315,7 @@ impl Node {
             discovery: crate::discovery::DiscoveryState::default(),
             config_changed: tokio::sync::Notify::new(),
             events,
-            warned: Mutex::new(HashSet::new()),
+            warned: Mutex::new(HashMap::new()),
         });
         tokio::spawn(crate::server::serve(listener, inner.clone(), inner.cancel.clone()));
         crate::discovery::start(inner.clone(), opts.discovery);
@@ -348,8 +378,9 @@ impl Node {
         self.inner.registry.view(&hello.device_id).ok_or_else(|| anyhow!("peer vanished"))
     }
 
-    /// Starts pairing with the device at `addr`. Show `code`; the outcome
-    /// arrives as [`Event::PairResult`].
+    /// Starts pairing with the device at `addr`. Show `code`, let the user
+    /// compare it with the other screen, then call [`Node::confirm_pair`]; the
+    /// outcome arrives as [`Event::PairResult`].
     pub async fn request_pair(&self, addr: SocketAddr) -> Result<PairSession> {
         self.request_pair_inner(addr, None).await
     }
@@ -364,51 +395,120 @@ impl Node {
             Box::pin(async move { client.hello(*a, Some(&id)).await.map(|_| *a) })
         });
         let (addr, _) = select_ok(tries).await.map_err(|e| anyhow!("không kết nối được tới máy trong mã QR: {e}"))?;
-        self.request_pair_inner(addr, Some(id)).await
+        let session = self.request_pair_inner(addr, Some(id)).await?;
+        // The QR already told us which certificate to expect: nothing left to compare on this side.
+        self.confirm_pair(&session.session, true);
+        Ok(session)
     }
 
     async fn request_pair_inner(&self, addr: SocketAddr, expected: Option<String>) -> Result<PairSession> {
-        let inner = self.inner.clone();
+        let inner = &self.inner;
         let (hello, cert) = inner.client.hello(addr, expected.as_deref()).await?;
-        if hello.device_id == inner.identity.device_id {
+        let me = inner.identity.device_id.as_str();
+        if hello.device_id == me {
             bail!("đây là chính máy này");
+        }
+        if hello.protocol() < PAIRING_MIN_PROTOCOL {
+            bail!("{} đang chạy bản AutoSync cũ — hãy cập nhật AutoSync trên máy đó rồi ghép đôi lại", hello.name);
         }
         if inner.registry.on_hello(addr, &hello, "manual") {
             inner.emit(Event::PeersChanged);
         }
-        let peer = PeerInfo { device_id: hello.device_id.clone(), name: hello.name.clone(), platform: hello.platform };
-        let code = pair_code(&inner.identity.device_id, &hello.device_id);
-        let body = serde_json::to_vec(&PairRequestBody { hello: inner.hello() })?;
-        let wait = inner.timing.pair_timeout + Duration::from_secs(70);
-        tokio::spawn(async move {
-            let id = hello.device_id.clone();
-            let res = inner.client.request_with_timeout(addr, Some(&id), "POST", "/v1/pair", Some(body), Some(wait)).await;
-            let accepted = match res {
-                Ok(r) if r.status == 200 => match r.json::<PairResponseBody>() {
-                    Ok(PairResponseBody { accepted: true, hello: Some(h) }) if h.device_id == id => {
-                        inner.save_paired(&h, cert, Some(addr)).is_ok()
-                    }
-                    _ => false,
-                },
-                _ => false,
-            };
-            inner.emit(Event::PairResult { peer: id, ok: accepted });
-            inner.emit(Event::PeersChanged);
-        });
-        Ok(PairSession { peer, code })
+        // From here on every request is pinned to the certificate that answered the hello.
+        let id = hello.device_id.clone();
+        let start: PairStartAnswer = inner
+            .client
+            .post_json(addr, &id, "/v1/pair/start", &PairStartBody { hello: inner.hello() })
+            .await
+            .map_err(|e| match e {
+                ClientError::Status(429, _) => anyhow!("{} đang có quá nhiều yêu cầu ghép đôi chờ trả lời — thử lại sau ít phút", hello.name),
+                e => anyhow!(e),
+            })?;
+        let nonce = new_nonce();
+        let reveal = PairRevealBody { session: start.session.clone(), nonce: hex::encode(nonce) };
+        let answer: PairRevealAnswer = inner.client.post_json(addr, &id, "/v1/pair/reveal", &reveal).await?;
+        // The other side must open the commitment it made before it saw our nonce.
+        let Some(theirs) = parse_nonce(&answer.nonce).filter(|n| pair_commitment(me, &id, n) == start.commitment) else {
+            bail!("{} trả lời sai ở bước xác thực ghép đôi", hello.name);
+        };
+        let code = pair_code(me, &id, &nonce, &theirs);
+        let peer = PeerInfo { device_id: id, name: hello.name.clone(), platform: hello.platform };
+        let outgoing = Outgoing { addr, peer: hello, cert, remote_session: start.session };
+        let session = inner.pending.open_outgoing(outgoing, inner.timing.pair_timeout);
+        Ok(PairSession { session, peer, code, verified: expected.is_some() })
     }
 
+    /// The local user's verdict on a pairing started here: the code matches
+    /// the other screen (`true`) or it does not / they changed their mind.
+    pub fn confirm_pair(&self, session: &str, confirmed: bool) {
+        let inner = self.inner.clone();
+        if confirmed {
+            let Some(o) = inner.pending.confirm_outgoing(session) else { return };
+            let session = session.to_string();
+            let body = finish_body(&o, true);
+            let cancel = finish_body(&o, false);
+            tokio::spawn(async move {
+                let id = o.peer.device_id.clone();
+                // The other side answers when its user did, at the latest when the code expires.
+                let wait = inner.timing.pair_timeout + inner.timing.request_timeout + Duration::from_secs(5);
+                let mut tries = 0;
+                let res = loop {
+                    tries += 1;
+                    let r = inner.client.request_with_timeout(o.addr, Some(&id), "POST", "/v1/pair/finish", Some(body.clone()), Some(wait)).await;
+                    // No answer is not a "no": the other side may have agreed and saved
+                    // us, with only its answer lost. It keeps that answer for a while.
+                    let lost = matches!(r, Err(ClientError::Connect(_) | ClientError::Timeout | ClientError::Tls(_) | ClientError::Http(_)));
+                    if !lost || tries == FINISH_TRIES || !inner.pending.is_outgoing(&session) {
+                        break r;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500) * tries).await;
+                };
+                let theirs = match res {
+                    Ok(r) if r.status == 200 => match r.json::<PairResponseBody>() {
+                        Ok(PairResponseBody { accepted: true, hello: Some(h) }) if h.device_id == id => Some(h),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                // Cancelled here in the meantime: that already reported the result.
+                if inner.pending.close_outgoing(&session).is_none() {
+                    return;
+                }
+                let ok = match theirs {
+                    Some(mut h) => {
+                        h.sanitize();
+                        inner.save_paired(&h, o.cert, Some(o.addr)).is_ok()
+                    }
+                    None => false,
+                };
+                inner.emit(Event::PairResult { peer: id.clone(), ok });
+                inner.emit(Event::PeersChanged);
+                if !ok {
+                    // Best effort: if the other side did save us, it takes that back.
+                    let _ = inner.client.request(o.addr, Some(&id), "POST", "/v1/pair/finish", Some(cancel)).await;
+                }
+            });
+        } else if let Some(o) = inner.pending.close_outgoing(session) {
+            inner.emit(Event::PairResult { peer: o.peer.device_id.clone(), ok: false });
+            let body = finish_body(&o, false);
+            tokio::spawn(async move {
+                // Best effort: the other device takes its prompt down, or the pairing back.
+                let _ = inner.client.request(o.addr, Some(&o.peer.device_id), "POST", "/v1/pair/finish", Some(body)).await;
+            });
+        }
+    }
+
+    /// The local user's answer to another device's request ([`Event::PairRequest`]).
     pub fn respond_pair(&self, session: &str, accept: bool) {
-        self.inner.pending.answer(session, accept);
+        if let Some(peer) = self.inner.pending.answer(session, accept) {
+            if !accept {
+                self.inner.emit(Event::PairResult { peer, ok: false });
+            }
+        }
     }
 
     pub fn unpair(&self, id: &str) -> Result<()> {
-        if let Some(p) = self.inner.store.peer(id) {
-            self.inner.store.remove_peer(id)?;
-            self.inner.registry.set_paired(PeerInfo { device_id: p.device_id, name: p.name, platform: p.platform }, false);
-            self.inner.emit(Event::PeersChanged);
-        }
-        Ok(())
+        self.inner.forget_paired(id)
     }
 
     /// Pinned hello to a paired device at `addr` (also used by discovery).
@@ -499,6 +599,10 @@ impl Node {
             addresses: self.inner.local_addrs(),
         })
     }
+}
+
+fn finish_body(o: &Outgoing, confirmed: bool) -> Vec<u8> {
+    serde_json::to_vec(&PairFinishBody { session: o.remote_session.clone(), confirmed }).unwrap_or_default()
 }
 
 fn bind(ip: IpAddr, port: u16) -> std::io::Result<TcpListener> {

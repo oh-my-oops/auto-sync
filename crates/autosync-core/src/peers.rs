@@ -15,6 +15,10 @@ pub const OFFLINE_AFTER_FAILURES: u32 = 3;
 /// hearing them (mDNS/broadcast repeat every few seconds).
 pub const STRANGER_TTL_MS: i64 = 60_000;
 
+/// Unpaired devices remembered at once: each one is whatever answered a hello
+/// at an address somebody announced.
+pub const MAX_STRANGERS: usize = 64;
+
 #[derive(Debug, Clone)]
 struct Route {
     via: Via,
@@ -118,6 +122,12 @@ impl PeerRegistry {
         }
         for id in &emptied {
             m.remove(id);
+        }
+        if !m.contains_key(&hello.device_id) && m.values().filter(|e| !e.paired).count() >= MAX_STRANGERS {
+            let oldest = m.iter().filter(|(_, e)| !e.paired).min_by_key(|(_, e)| e.last_seen).map(|(id, _)| id.clone());
+            if let Some(id) = oldest {
+                m.remove(&id);
+            }
         }
         let info = PeerInfo { device_id: hello.device_id.clone(), name: hello.name.clone(), platform: hello.platform };
         let mut is_new = false;

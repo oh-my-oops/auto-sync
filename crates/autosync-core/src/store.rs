@@ -22,6 +22,7 @@ pub struct Store {
 impl Store {
     pub fn open(dir: &Path) -> Result<Store> {
         fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+        make_private(dir);
         let config: Config = read_json(&dir.join("config.json"))?.unwrap_or_default();
         let peers: Vec<PairedPeer> = read_json(&dir.join("peers.json"))?.unwrap_or_default();
         let db = Connection::open(dir.join("history.sqlite")).context("open history")?;
@@ -139,6 +140,20 @@ impl Store {
         self.db.lock().unwrap().execute("DELETE FROM clips", [])?;
         Ok(())
     }
+}
+
+/// Owner-only access for a folder of ours: it holds the private key, the
+/// pairing list and the clipboard history (which may contain passwords).
+pub(crate) fn make_private(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(dir, fs::Permissions::from_mode(0o700)) {
+            log::warn!("cannot restrict access to {}: {e}", dir.display());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// `newer` first (deduplicated by address), then the rest of `older`, capped.

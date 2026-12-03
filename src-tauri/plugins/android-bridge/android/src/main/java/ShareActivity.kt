@@ -12,6 +12,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.widget.Toast
 import java.io.File
+import java.util.UUID
 
 /**
  * Invisible activity with two jobs:
@@ -22,13 +23,38 @@ import java.io.File
 class ShareActivity : Activity() {
     companion object {
         const val ACTION_SEND_CLIPBOARD = "tech.autosync.SEND_CLIPBOARD"
+        const val EXTRA_TILE_TOKEN = "tech.autosync.TILE_TOKEN"
+
+        /**
+         * This activity is exported (it is a share target), so any app can start it with
+         * any action. Only our own tile knows this value; it changes with every process.
+         */
+        val tileToken: String = UUID.randomUUID().toString()
+
+        /**
+         * A share comes from another app, which picks the URIs: read other apps' content
+         * and shared storage only, never something that resolves to our own files (the
+         * device key lives there).
+         */
+        private fun isForeign(ctx: Context, uri: Uri): Boolean = try {
+            when (uri.scheme) {
+                "content" -> {
+                    val owner = uri.authority?.let { ctx.packageManager.resolveContentProvider(it, 0) }
+                    owner?.packageName != ctx.packageName
+                }
+                "file" -> uri.path?.let { File(it).canonicalPath.startsWith("/storage/") } == true
+                else -> false
+            }
+        } catch (e: Exception) {
+            false
+        }
 
         fun copyToCache(ctx: Context, uris: List<Uri>, folder: String = "share"): List<String> {
             val root = File(ctx.cacheDir, folder)
             root.deleteRecursively()
             val dir = File(root, System.currentTimeMillis().toString()).apply { mkdirs() }
             val used = mutableSetOf<String>()
-            return uris.mapIndexedNotNull { i, uri ->
+            return uris.filter { isForeign(ctx, it) }.mapIndexedNotNull { i, uri ->
                 var name = displayName(ctx, uri) ?: "file-${i + 1}"
                 name = name.replace('/', '_')
                 if (!used.add(name)) name = "${i + 1}-$name"
@@ -58,7 +84,7 @@ class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         when (intent?.action) {
-            ACTION_SEND_CLIPBOARD -> main.postDelayed({ finish() }, 3000)
+            ACTION_SEND_CLIPBOARD -> if (fromTile()) main.postDelayed({ finish() }, 3000) else finish()
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> handleShare(intent)
             else -> finish()
         }
@@ -66,7 +92,7 @@ class ShareActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus || clipDone || intent?.action != ACTION_SEND_CLIPBOARD) return
+        if (!hasFocus || clipDone || intent?.action != ACTION_SEND_CLIPBOARD || !fromTile()) return
         clipDone = true
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val json = try { AutoSyncPlugin.clipToJson(this, cm.primaryClip) } catch (e: Exception) { null }
@@ -85,6 +111,12 @@ class ShareActivity : Activity() {
         Toast.makeText(this, "Đang gửi clipboard…", Toast.LENGTH_SHORT).show()
         // Stay focused briefly so Rust can still read the live clipboard.
         main.postDelayed({ finish() }, 1200)
+    }
+
+    private fun fromTile(): Boolean = try {
+        intent?.getStringExtra(EXTRA_TILE_TOKEN) == tileToken
+    } catch (e: Exception) {
+        false
     }
 
     private fun handleShare(intent: Intent) {

@@ -14,6 +14,7 @@ pub mod known;
 pub mod mdns;
 pub mod tailscale;
 
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +25,9 @@ use crate::node::{DiscoveryOptions, Inner};
 use crate::types::{DeviceId, DEFAULT_PORT};
 
 pub const SOURCES: [&str; 5] = ["mdns", "broadcast", "known", "tailscale", "manual"];
+
+/// Addresses checked at once on the word of mDNS/broadcast packets.
+const MAX_ANNOUNCED_PROBES: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", content = "reason", rename_all = "lowercase")]
@@ -43,6 +47,7 @@ pub struct SourceStatus {
 pub struct DiscoveryState {
     statuses: Mutex<Vec<SourceStatus>>,
     udp_port: Mutex<Option<u16>>,
+    probing: Mutex<HashSet<SocketAddr>>,
 }
 
 impl Default for DiscoveryState {
@@ -55,7 +60,7 @@ impl Default for DiscoveryState {
                 detail: None,
             })
             .collect();
-        DiscoveryState { statuses: Mutex::new(statuses), udp_port: Mutex::new(None) }
+        DiscoveryState { statuses: Mutex::new(statuses), udp_port: Mutex::new(None), probing: Mutex::new(HashSet::new()) }
     }
 }
 
@@ -109,6 +114,37 @@ pub fn start(inner: Arc<Inner>, opts: DiscoveryOptions) {
     if opts.tailscale {
         tokio::spawn(run_tailscale(inner, opts.tailscale_targets));
     }
+}
+
+/// Releases its address when the probe ends.
+struct ProbeSlot {
+    inner: Arc<Inner>,
+    addr: SocketAddr,
+}
+
+impl Drop for ProbeSlot {
+    fn drop(&mut self) {
+        self.inner.discovery.probing.lock().unwrap().remove(&self.addr);
+    }
+}
+
+/// mDNS or broadcast announced `addr`. Anyone on the network can send such
+/// packets (with any source address), and each one makes us open a connection:
+/// one check per address at a time and a bounded number overall.
+pub(crate) fn on_announced(inner: &Arc<Inner>, addr: SocketAddr, claimed: DeviceId, source: &'static str) {
+    if addr.port() == 0 || !crate::types::is_device_id(&claimed) {
+        return;
+    }
+    {
+        let mut probing = inner.discovery.probing.lock().unwrap();
+        if probing.len() >= MAX_ANNOUNCED_PROBES || !probing.insert(addr) {
+            return;
+        }
+    }
+    let slot = ProbeSlot { inner: inner.clone(), addr };
+    tokio::spawn(async move {
+        on_candidate(&slot.inner, slot.addr, Some(claimed), source).await;
+    });
 }
 
 /// A source saw something at `addr` (claiming to be `claimed`): confirm with a

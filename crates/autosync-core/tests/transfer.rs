@@ -250,9 +250,10 @@ async fn switches_to_another_route_when_one_dies() {
     let mut b = start_with("receiver", fast).await;
     set_download(&b).await;
     let (via_proxy, proxy_task) = proxy(b.addr()).await;
-    a.node.request_pair(via_proxy).await.unwrap();
+    let ours = a.node.request_pair(via_proxy).await.unwrap();
     let ev = b.wait_for(|e| matches!(e, Event::PairRequest { .. }), T).await.unwrap();
     let Event::PairRequest { session, .. } = ev else { unreachable!() };
+    a.node.confirm_pair(&ours.session, true);
     b.node.respond_pair(&session, true);
     assert!(a.wait_for(|e| matches!(e, Event::PairResult { ok: true, .. }), T).await.is_some());
 

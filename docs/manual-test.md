@@ -24,10 +24,14 @@ Lần đầu mở trên Android: bấm **Cho phép** cho thông báo, và trên 
 
 ## 2. Ghép đôi (Req 3)
 
-- [ ] Desktop bấm **Ghép đôi** trên thẻ máy lạ → cả 2 máy hiện cùng mã 6 số; bấm **Đồng ý** bên nhận → thẻ chuyển sang **Đã ghép đôi**.
+- [ ] Desktop bấm **Ghép đôi** trên thẻ máy lạ → cả 2 máy hiện cùng mã 6 số; bấm **Mã khớp, xác nhận** bên gửi và **Đồng ý** bên nhận (thứ tự nào cũng được) → thẻ chuyển sang **Đã ghép đôi**.
+- [ ] Chỉ bấm một bên (bên gửi không xác nhận, hoặc bên nhận không đồng ý) → hết 60 giây không máy nào ghép đôi.
+- [ ] Ghép đôi lại lần nữa → mã 6 số khác lần trước.
 - [ ] Bấm **Từ chối** → không ghép đôi, máy gửi báo bị từ chối.
+- [ ] Bên gửi bấm **Hủy** → hộp thoại bên nhận tự đóng, không ghép.
 - [ ] Để 60 giây không trả lời → hộp thoại tự đóng, không ghép.
-- [ ] Android **Quét QR** mã trên desktop (**Mã QR**) → hiện mã 6 số → đồng ý → ghép đôi.
+- [ ] Android **Quét QR** mã trên desktop (**Mã QR**) → hiện mã 6 số (không cần bấm xác nhận trên điện thoại) → đồng ý trên desktop → ghép đôi.
+- [ ] Một máy chạy AutoSync 0.1.0, máy kia chạy bản mới: bấm **Ghép đôi** từ bản mới → báo máy kia cần cập nhật.
 - [ ] **Gỡ ghép đôi** (biểu tượng mắt xích) → máy về **Máy lạ**, không nhận clipboard/file nữa.
 
 ## 3. Clipboard (Req 4, 5)

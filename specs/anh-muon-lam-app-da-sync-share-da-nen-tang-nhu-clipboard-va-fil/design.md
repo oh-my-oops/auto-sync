@@ -53,7 +53,8 @@ Nguyên tắc chính:
 - **Lõi tách khỏi Tauri** (`autosync-core`) → test được bằng `cargo test`, chạy 2 "máy" giả trong 1 tiến trình trên localhost.
 - **Một cổng cố định** TCP `47820` (HTTPS) + UDP `47820` (broadcast). Nếu cổng bận, dùng cổng ngẫu nhiên và quảng bá cổng đó qua mDNS/broadcast/hello.
 - **Mọi kết nối đều mã hóa** TLS 1.3. Mỗi máy có 1 chứng chỉ tự ký; khi ghép đôi, 2 máy lưu "dấu vân tay" (fingerprint) chứng chỉ của nhau. Sau đó chỉ tin đúng chứng chỉ đó (chống giả mạo trong LAN).
-- **Chỉ máy đã ghép đôi** mới được gửi clipboard/file. Máy lạ chỉ gọi được `/hello` và `/pair`.
+- **Chỉ máy đã ghép đôi** mới được gửi clipboard/file. Máy lạ chỉ gọi được `/hello` và `/pair/*`.
+- **Cổng mở cho cả mạng**, nên mọi thứ máy lạ có thể bắt mình giữ đều có giới hạn: số kết nối (tổng và theo từng IP), kích thước body, số yêu cầu ghép đôi đang chờ, số máy lạ được nhớ, số lượt dò theo gói mDNS/broadcast.
 
 ### Dò thiết bị (phần quan trọng nhất)
 
@@ -123,7 +124,8 @@ impl Node {
     pub fn peers(&self) -> Vec<PeerView>;
     pub async fn add_manual_address(&self, addr: &str) -> Result<PeerView>;
     pub async fn request_pair(&self, addr: SocketAddr) -> Result<PairSession>; // trả về mã 6 số
-    pub fn respond_pair(&self, session: PairId, accept: bool);
+    pub fn confirm_pair(&self, session: PairId, confirmed: bool); // người dùng máy gửi yêu cầu đã so mã
+    pub fn respond_pair(&self, session: PairId, accept: bool);    // người dùng máy nhận yêu cầu trả lời
     pub fn unpair(&self, id: &DeviceId) -> Result<()>;
     pub async fn send_clipboard_now(&self) -> Result<()>;
     pub fn copy_from_history(&self, clip: ClipId) -> Result<()>;
@@ -156,8 +158,10 @@ pub trait ClipboardBackend: Send + Sync {
 | Method & path | Ai được gọi | Mục đích |
 |---|---|---|
 | `GET /v1/hello` | mọi máy | Trả `Hello { device_id, name, platform, version, port, addresses[] }` |
-| `POST /v1/pair` | mọi máy | Gửi yêu cầu ghép đôi; chờ người dùng bấm Đồng ý (timeout 60s) |
-| `POST /v1/clip` | đã ghép đôi | Gửi 1 `ClipItem` (JSON; ảnh mã hóa base64, tối đa `max_clip_bytes`) |
+| `POST /v1/pair/start` | mọi máy | Bắt đầu ghép đôi: gửi `hello`, nhận `{session, commitment}` (cam kết cho số ngẫu nhiên của máy nhận) |
+| `POST /v1/pair/reveal` | mọi máy | Gửi số ngẫu nhiên của máy gọi, nhận số của máy nhận; cả 2 hiện mã 6 số |
+| `POST /v1/pair/finish` | mọi máy | Máy gọi báo người dùng đã xác nhận (hoặc hủy); chờ người dùng máy nhận bấm Đồng ý (timeout 60s) |
+| `POST /v1/clip` | đã ghép đôi | Gửi 1 `ClipItem` (JSON; ảnh mã hóa base64, tối đa `max_clip_bytes` của máy nhận; `origin` phải là máy gửi) |
 | `POST /v1/transfers` | đã ghép đôi | Đề nghị gửi file: danh sách `{file_id, rel_path, size, blake3}`; trả `{accepted, offsets}` |
 | `PUT /v1/transfers/{tid}/{fid}?offset=N` | đã ghép đôi | Stream nội dung file từ byte N |
 | `GET /v1/transfers/{tid}/{fid}` | đã ghép đôi | Hỏi đã nhận bao nhiêu byte (để resume) |
@@ -168,9 +172,14 @@ Máy chưa ghép đôi gọi endpoint "đã ghép đôi" → `403`. Fingerprint 
 ### Ghép đôi (giống Bluetooth "so sánh mã số")
 
 1. Máy A chọn máy B trong danh sách "Máy lạ gần đây" (hoặc nhập IP / quét QR).
-2. A gọi `POST /v1/pair` tới B. Cả 2 hiển thị **cùng một mã 6 số** = 6 chữ số từ `SHA-256(fp_A ‖ fp_B)` (sắp xếp fp theo thứ tự để 2 bên ra giống nhau).
-3. Người dùng thấy mã khớp → bấm Đồng ý trên B. B lưu A, trả `accepted`; A lưu B.
-- QR (desktop hiện, Android quét): chứa `addresses`, `port`, `fingerprint` → Android biết đúng chứng chỉ nên vẫn hiện mã để xác nhận nhưng không cần dò máy.
+2. A gọi `POST /v1/pair/start`. B sinh số ngẫu nhiên `n_B` và trả **cam kết** `SHA-256(fp_A ‖ fp_B ‖ n_B)` — chưa hiện gì.
+3. A gọi `POST /v1/pair/reveal` kèm số ngẫu nhiên `n_A`. B trả `n_B` (A kiểm lại cam kết). Cả 2 hiển thị **cùng một mã 6 số** = 6 chữ số từ `SHA-256(fp_A ‖ fp_B ‖ n_A ‖ n_B)`. Mỗi phiên chỉ `reveal` được một lần.
+4. Người dùng thấy mã khớp → bấm **xác nhận trên A** và **Đồng ý trên B**. A gọi `POST /v1/pair/finish`; B trả `accepted` khi người dùng B đã đồng ý. Chỉ khi **cả hai** đồng ý thì B lưu A và A lưu B. Hủy ở A (`confirmed: false`) làm hộp thoại ở B đóng lại.
+- Vì sao cần số ngẫu nhiên + cam kết: fingerprint là công khai, nên mã chỉ tính từ fingerprint thì kẻ đứng giữa có thể thử hàng triệu chứng chỉ để hai màn hình ra cùng mã. B cam kết `n_B` trước khi biết `n_A` nên không bên nào lái được mã; kẻ đứng giữa (buộc phải dùng chứng chỉ khác với mỗi bên) nhận hai mã không liên quan, và mỗi lần thử lại là một hộp thoại mới hiện lên.
+- Vì sao A cũng phải xác nhận: thứ trả lời ở địa chỉ A chọn có thể là máy khác mạo tên B và tự "đồng ý" ngay. Không có bước xác nhận ở A thì A sẽ tin máy đó.
+- Câu trả lời `accepted` của B có thể mất trên đường về, khi B đã lưu A. Vì vậy B giữ câu trả lời thêm một lúc (thời hạn của mã + 30 giây) và A gọi lại `finish` khi không nhận được gì (tối đa 4 lần). Nếu A vẫn không nhận được, hoặc người dùng A hủy đúng lúc đó, A báo `confirmed: false` và B gỡ máy vừa lưu — không để một bên ghép đôi còn bên kia thì không.
+- QR (desktop hiện, Android quét): chứa `addresses`, `port`, `fingerprint` → Android biết đúng chứng chỉ nên không cần dò máy và **không cần bấm xác nhận ở phía quét** (mã vẫn hiện để người dùng so trên desktop rồi bấm Đồng ý).
+- Bản dùng giao thức `1` (AutoSync 0.1.0) không ghép đôi được với bản mới; máy đã ghép đôi từ trước vẫn đồng bộ bình thường.
 
 ### Gửi file
 
@@ -241,7 +250,7 @@ enum TransferState { Pending, Running, Paused /*đang chờ nối lại*/, Done,
 struct PeerView { device_id, name, platform, paired: bool, online: bool, via: Option<Via>, addr: Option<SocketAddr> }
 ```
 
-Lưu trữ trong thư mục dữ liệu app (Tauri `app_data_dir`): `identity/cert.der`, `identity/key.der`, `config.json`, `peers.json`, `history.sqlite` (rusqlite, bundled — chạy được cả Android).
+Lưu trữ trong thư mục dữ liệu app (Tauri `app_data_dir`): `identity/cert.der`, `identity/key.der`, `config.json`, `peers.json`, `history.sqlite` (rusqlite, bundled — chạy được cả Android). Trên Unix thư mục này chỉ chủ sở hữu đọc được (`0700`, `key.der` `0600`): trong đó có khóa riêng và lịch sử clipboard.
 
 `rel_path` luôn được làm sạch: bỏ `..`, đường dẫn tuyệt đối, ký tự cấm trên Windows → chặn ghi file ra ngoài thư mục nhận.
 
@@ -254,6 +263,11 @@ Lưu trữ trong thư mục dữ liệu app (Tauri `app_data_dir`): `identity/ce
 | Máy đã ghép đôi không trả lời | 3 lần thất bại → offline; vẫn tiếp tục thử định kỳ mọi địa chỉ đã biết |
 | Fingerprint không khớp | Từ chối kết nối, cảnh báo "Máy X có chứng chỉ lạ — có thể bị giả mạo hoặc đã cài lại app"; cho phép ghép đôi lại |
 | Máy lạ gọi API cần ghép đôi | `403` |
+| Quá nhiều yêu cầu ghép đôi đang chờ (8 tổng, 2 mỗi IP) | Một IP đã đủ 2: `429`. Đủ 8: yêu cầu cũ nhất **chưa hiện mã** bị loại để nhường chỗ (muốn giữ chỗ thì phải hiện hộp thoại); cả 8 đều đang hiện mã thì `429`, máy gửi báo "thử lại sau" |
+| Máy gọi hủy hoặc bỏ cuộc sau khi máy nhận đã lưu nó | Máy nhận gỡ máy vừa lưu, báo "ghép đôi chưa xong, hãy ghép đôi lại" |
+| Clipboard nhận được lớn hơn `max_clip_bytes` của máy nhận | Không ghi clipboard/lịch sử; trả `too_large` (hoặc `413` nếu quá xa giới hạn), máy gửi không gửi lại |
+| `origin` của clipboard item không phải máy gửi | `400` |
+| Offer trống, có 2 file trùng đường dẫn, hoặc tổng dung lượng tràn số | Từ chối cả offer, `400` |
 | Gửi clipboard khi máy kia offline | Giữ **item mới nhất** cho máy đó, gửi khi nó online lại (không gửi các item cũ hơn) |
 | Clipboard quá `max_clip_bytes` | Không sync, UI báo "quá lớn — hãy gửi dạng file" |
 | Đọc/ghi clipboard lỗi (Wayland không hỗ trợ, đang bị app khác giữ) | Thử lại lần đọc sau; nếu lỗi liên tục 30s → báo 1 lần trên UI |

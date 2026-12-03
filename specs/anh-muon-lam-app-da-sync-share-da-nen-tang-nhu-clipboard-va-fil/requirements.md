@@ -44,8 +44,8 @@ UI: yes
 
 #### Acceptance Criteria
 
-1. WHEN máy A gửi yêu cầu ghép đôi tới máy B THE SYSTEM SHALL hiển thị trên cả hai máy cùng một mã 6 chữ số tính từ fingerprint chứng chỉ của hai máy.
-2. WHEN người dùng bấm Đồng ý trên máy B THE SYSTEM SHALL lưu máy kia (tên, nền tảng, chứng chỉ, địa chỉ) vào danh sách đã ghép đôi trên cả hai máy.
+1. WHEN máy A gửi yêu cầu ghép đôi tới máy B THE SYSTEM SHALL hiển thị trên cả hai máy cùng một mã 6 chữ số tính từ fingerprint chứng chỉ của hai máy và hai số ngẫu nhiên mới của lần ghép đôi đó (máy B cam kết số của mình trước khi biết số của máy A).
+2. WHEN người dùng xác nhận mã trên máy A và bấm Đồng ý trên máy B THE SYSTEM SHALL lưu máy kia (tên, nền tảng, chứng chỉ, địa chỉ) vào danh sách đã ghép đôi trên cả hai máy; chỉ một bên đồng ý thì không bên nào lưu gì.
 3. WHEN người dùng bấm Từ chối hoặc không trả lời trong 60 giây THE SYSTEM SHALL hủy yêu cầu ghép đôi và không lưu gì.
 4. WHEN máy chưa ghép đôi gọi `/v1/clip` hoặc bất kỳ endpoint `/v1/transfers` nào THE SYSTEM SHALL trả `403` và không xử lý dữ liệu.
 5. WHEN hai máy kết nối THE SYSTEM SHALL dùng TLS 1.3 có xác thực cả hai chiều.

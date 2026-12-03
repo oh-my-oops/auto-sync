@@ -1,5 +1,6 @@
 //! Device identity: a self-signed certificate; device_id = SHA-256 of it.
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -32,15 +33,11 @@ impl Identity {
             return Ok(Identity { device_id: fingerprint(&cert_der), cert_der, key_der });
         }
         fs::create_dir_all(&idir).context("create identity dir")?;
+        crate::store::make_private(&idir);
         let ck = rcgen::generate_simple_self_signed(vec!["autosync.local".to_string()])?;
         let cert_der = ck.cert.der().to_vec();
         let key_der = ck.signing_key.serialize_der();
-        fs::write(&key_path, &key_der).context("write key")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600));
-        }
+        write_private(&key_path, &key_der).context("write key")?;
         fs::write(&cert_path, &cert_der).context("write cert")?;
         Ok(Identity { device_id: fingerprint(&cert_der), cert_der, key_der })
     }
@@ -49,6 +46,26 @@ impl Identity {
     pub fn key_der(&self) -> &[u8] {
         &self.key_der
     }
+}
+
+/// Writes a file only its owner can read, from the moment it exists.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `mode` only applies to a new file; one left by an interrupted first run keeps its own.
+        f.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// SHA-256 hex of a DER certificate.

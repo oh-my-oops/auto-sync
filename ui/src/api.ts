@@ -98,8 +98,12 @@ export interface SourceStatus {
 }
 
 export interface PairSession {
+  /** Pass to `confirmPair`. */
+  session: string;
   peer: PeerInfo;
   code: string;
+  /** Paired from a scanned QR code: this side is already confirmed. */
+  verified: boolean;
 }
 
 export type CoreEvent =
@@ -131,6 +135,8 @@ export const api = {
   addManualAddress: (input: string) => invoke<PeerView>("add_manual_address", { input }),
   requestPair: (addr: string) => invoke<PairSession>("request_pair", { addr }),
   pairFromQr: (payload: string) => invoke<PairSession>("pair_from_qr", { payload }),
+  /** Our user's verdict on the code of a pairing started here. */
+  confirmPair: (session: string, confirmed: boolean) => invoke<void>("confirm_pair", { session, confirmed }),
   respondPair: (session: string, accept: boolean) => invoke<void>("respond_pair", { session, accept }),
   unpair: (deviceId: string) => invoke<void>("unpair", { deviceId }),
   qrSvg: () => invoke<string>("qr_svg"),

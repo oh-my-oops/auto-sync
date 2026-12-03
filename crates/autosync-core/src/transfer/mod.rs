@@ -30,6 +30,8 @@ use crate::node::Inner;
 use crate::types::{FileEntry, TransferOffer, TransferState, TransferView};
 
 const EMIT_EVERY: Duration = Duration::from_millis(100);
+/// Finished transfers kept for the UI; older ones are forgotten.
+const KEEP_FINISHED: usize = 200;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OfferBody {
@@ -125,7 +127,16 @@ pub struct Transfers {
 
 impl Transfers {
     pub(crate) fn insert(&self, e: Entry) {
-        self.map.lock().unwrap().insert(e.view.id, e);
+        let mut m = self.map.lock().unwrap();
+        let mut finished: Vec<(Instant, Uuid)> =
+            m.values().filter(|x| is_final(&x.view.state)).map(|x| (x.created, x.view.id)).collect();
+        if finished.len() >= KEEP_FINISHED {
+            finished.sort();
+            for (_, id) in &finished[..=finished.len() - KEEP_FINISHED] {
+                m.remove(id);
+            }
+        }
+        m.insert(e.view.id, e);
     }
 
     pub(crate) fn with<R>(&self, id: &Uuid, f: impl FnOnce(&mut Entry) -> R) -> Option<R> {

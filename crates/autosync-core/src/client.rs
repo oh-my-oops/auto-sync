@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Body;
 use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
@@ -16,6 +16,11 @@ use crate::tls;
 use crate::types::Hello;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Largest answer kept in memory. Without a pinned certificate the other end
+/// can be anything on the network, and the only thing we ask it is `hello`.
+const MAX_REPLY_UNPINNED: usize = 64 * 1024;
+const MAX_REPLY: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -150,8 +155,8 @@ impl Client {
             .map_err(|e| ClientError::Http(e.to_string()))?;
         let resp = sender.send_request(req).await.map_err(|e| ClientError::Http(e.to_string()))?;
         let status = resp.status().as_u16();
-        let body = resp
-            .into_body()
+        let cap = if expected.is_some() { MAX_REPLY } else { MAX_REPLY_UNPINNED };
+        let body = Limited::new(resp.into_body(), cap)
             .collect()
             .await
             .map_err(|e| ClientError::Http(e.to_string()))?
@@ -163,10 +168,11 @@ impl Client {
     /// `GET /v1/hello`; checks the answer really comes from the certificate owner.
     pub async fn hello(&self, addr: SocketAddr, expected: Option<&str>) -> Result<(Hello, Vec<u8>), ClientError> {
         let r = self.request(addr, expected, "GET", "/v1/hello", None).await?.ok()?;
-        let hello: Hello = r.json()?;
+        let mut hello: Hello = r.json()?;
         if fingerprint(&r.peer_cert) != hello.device_id {
             return Err(ClientError::Decode("hello device_id does not match certificate".into()));
         }
+        hello.sanitize();
         Ok((hello, r.peer_cert))
     }
 

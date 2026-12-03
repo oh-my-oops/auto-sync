@@ -73,14 +73,15 @@ pub async fn restart(t: TestNode, name: &str) -> TestNode {
     TestNode { node, dir, events }
 }
 
-/// Pairs `a` → `b` (b accepts). Panics if it does not succeed.
+/// Pairs `a` → `b` (both users agree). Panics if it does not succeed.
 pub async fn pair(a: &mut TestNode, b: &mut TestNode) {
-    a.node.request_pair(b.addr()).await.expect("pair request sent");
+    let ours = a.node.request_pair(b.addr()).await.expect("pair request sent");
     let ev = b
         .wait_for(|e| matches!(e, Event::PairRequest { .. }), Duration::from_secs(5))
         .await
         .expect("b gets pair request");
     let Event::PairRequest { session, .. } = ev else { unreachable!() };
+    a.node.confirm_pair(&ours.session, true);
     b.node.respond_pair(&session, true);
     let ok = a
         .wait_for(|e| matches!(e, Event::PairResult { .. }), Duration::from_secs(5))

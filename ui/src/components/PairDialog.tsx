@@ -1,5 +1,6 @@
 // Pairing dialogs: incoming request (compare code, accept/reject) and our own
-// outgoing request (show code, wait for the other side). Req 3.1–3.3, 10.3.
+// outgoing request (compare code, confirm, wait for the other side).
+// Both users must agree before either device trusts the other. Req 3.1–3.3, 10.3.
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { api, errorText, onCoreEvent, type PairSession, type Platform } from "../api";
@@ -125,11 +126,27 @@ export function PairRequests() {
   return <IncomingDialog key={r.session} session={r.session} name={r.peer.name} platform={r.peer.platform} code={r.code} />;
 }
 
-/** Our request to another device: show the code until it answers. */
+/** Our request to another device: compare the code, confirm, wait for its answer. */
 export function OutgoingPairDialog({ session, onClose }: { session: PairSession; onClose: () => void }) {
-  const { refresh } = useApp();
-  const [result, setResult] = useState<"wait" | "ok" | "fail">("wait");
-  const left = useCountdown(PAIR_SECONDS + 5, () => setResult((r) => (r === "wait" ? "fail" : r)));
+  const { refresh, warn } = useApp();
+  const [result, setResult] = useState<"confirm" | "wait" | "ok" | "fail">(session.verified ? "wait" : "confirm");
+  const open = result === "confirm" || result === "wait";
+  const left = useCountdown(PAIR_SECONDS + 5, () => setResult((r) => (r === "confirm" || r === "wait" ? "fail" : r)));
+
+  const confirm = async () => {
+    setResult("wait");
+    try {
+      await api.confirmPair(session.session, true);
+    } catch (e) {
+      setResult("fail");
+      warn("Không xác nhận được ghép đôi: " + errorText(e));
+    }
+  };
+  // Closing before the end cancels: the other device must not stay half-paired.
+  const close = () => {
+    if (open) void api.confirmPair(session.session, false).catch(() => {});
+    onClose();
+  };
 
   useEffect(() => {
     const un = onCoreEvent((ev) => {
@@ -148,8 +165,16 @@ export function OutgoingPairDialog({ session, onClose }: { session: PairSession;
   }, [result, onClose]);
 
   return (
-    <Modal label="Ghép đôi" onClose={onClose}>
+    <Modal label="Ghép đôi" onClose={close}>
       <Pairs them={session.peer.platform} />
+      {result === "confirm" && (
+        <>
+          <div style={{ fontSize: 17, fontWeight: 600 }}>Ghép đôi với {session.peer.name}?</div>
+          <div className="muted small">Chỉ xác nhận khi máy kia đang hiện đúng mã này. Máy kia không hiện mã, hoặc mã khác: bấm Hủy.</div>
+          <Digits code={session.code} />
+          <Countdown left={Math.min(left, PAIR_SECONDS)} />
+        </>
+      )}
       {result === "wait" && (
         <>
           <div style={{ fontSize: 17, fontWeight: 600 }}>Đang chờ {session.peer.name} đồng ý</div>
@@ -167,12 +192,12 @@ export function OutgoingPairDialog({ session, onClose }: { session: PairSession;
       {result === "fail" && (
         <>
           <div style={{ fontSize: 17, fontWeight: 600 }}>Chưa ghép đôi được</div>
-          <div className="muted small">{session.peer.name} đã từ chối, hoặc hết 60 giây mà chưa ai bấm đồng ý</div>
+          <div className="muted small">{session.peer.name} đã từ chối, hoặc hết 60 giây mà chưa đủ hai máy xác nhận</div>
         </>
       )}
       <div className="act">
-        <button className="btn" onClick={onClose}>
-          {result === "wait" ? (
+        <button className="btn" onClick={close}>
+          {open ? (
             <>
               <X size={16} />
               Hủy
@@ -181,6 +206,12 @@ export function OutgoingPairDialog({ session, onClose }: { session: PairSession;
             "Đóng"
           )}
         </button>
+        {result === "confirm" && (
+          <button className="btn primary" onClick={() => void confirm()}>
+            <Check size={18} />
+            Mã khớp, xác nhận
+          </button>
+        )}
       </div>
     </Modal>
   );

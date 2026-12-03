@@ -109,7 +109,7 @@ fn send_to_all(inner: Arc<Inner>, item: ClipItem) {
                 let inner = inner.clone();
                 let item = item.clone();
                 tokio::spawn(async move {
-                    if deliver(&inner, &id, addr, &item).await.is_err() {
+                    if deliver(&inner, &id, addr, &item).await.is_err_and(|e| worth_retrying(&e)) {
                         inner.clip.lock().unwrap().queue_for(&id, item);
                     }
                 });
@@ -117,6 +117,12 @@ fn send_to_all(inner: Arc<Inner>, item: ClipItem) {
             None => inner.clip.lock().unwrap().queue_for(&id, item.clone()),
         }
     }
+}
+
+/// A 4xx answer (not paired any more, too large, …) will be the same next
+/// time: do not put the same clipboard on the wire again at every probe.
+fn worth_retrying(e: &ClientError) -> bool {
+    !matches!(e, ClientError::Status(400..=499, _))
 }
 
 pub async fn deliver(inner: &Inner, id: &str, addr: SocketAddr, item: &ClipItem) -> Result<(), ClientError> {
@@ -127,7 +133,7 @@ pub async fn deliver(inner: &Inner, id: &str, addr: SocketAddr, item: &ClipItem)
 pub async fn flush_pending(inner: &Inner, id: &str, addr: SocketAddr) {
     let pending = inner.clip.lock().unwrap().take_pending(id);
     if let Some(item) = pending {
-        if deliver(inner, id, addr, &item).await.is_err() {
+        if deliver(inner, id, addr, &item).await.is_err_and(|e| worth_retrying(&e)) {
             inner.clip.lock().unwrap().queue_for(id, item);
         }
     }

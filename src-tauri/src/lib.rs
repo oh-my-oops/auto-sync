@@ -164,6 +164,7 @@ pub fn run() {
             commands::add_manual_address,
             commands::request_pair,
             commands::pair_from_qr,
+            commands::confirm_pair,
             commands::respond_pair,
             commands::unpair,
             commands::qr_svg,

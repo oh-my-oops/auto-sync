@@ -9,7 +9,13 @@ use uuid::Uuid;
 pub type DeviceId = String;
 
 pub const DEFAULT_PORT: u16 = 47820;
-pub const PROTOCOL_VERSION: &str = "1";
+/// 2: pairing uses the commit–reveal handshake (see `pairing.rs`).
+pub const PROTOCOL_VERSION: &str = "2";
+/// Devices older than this cannot take part in the pairing handshake.
+pub const PAIRING_MIN_PROTOCOL: u32 = 2;
+pub const MAX_NAME_CHARS: usize = 64;
+/// Same cap as the stored address list.
+pub const MAX_HELLO_ADDRS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -144,6 +150,37 @@ pub struct Hello {
     pub version: String,
     pub port: u16,
     pub addresses: Vec<SocketAddr>,
+}
+
+impl Hello {
+    /// Protocol number at the start of `version` ("2/0.1.0" → 2).
+    pub fn protocol(&self) -> u32 {
+        self.version.split('/').next().and_then(|p| p.parse().ok()).unwrap_or(0)
+    }
+
+    /// A hello comes from the network, possibly from a device that is not
+    /// paired: bound what reaches the UI, notifications and `peers.json`.
+    pub fn sanitize(&mut self) {
+        self.name = clean_name(&self.name);
+        self.version = self.version.chars().filter(|c| !c.is_control()).take(32).collect();
+        self.addresses.truncate(MAX_HELLO_ADDRS);
+    }
+}
+
+/// 64 lowercase hex digits, as produced by `identity::fingerprint`.
+pub fn is_device_id(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Device name fit for display: no control or text-direction characters
+/// (they can make one name look like another), at most [`MAX_NAME_CHARS`].
+pub fn clean_name(s: &str) -> String {
+    let bidi = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let kept: String = s.chars().filter(|c| !c.is_control() && !bidi(*c)).take(MAX_NAME_CHARS).collect();
+    match kept.trim() {
+        "" => "?".to_string(),
+        t => t.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

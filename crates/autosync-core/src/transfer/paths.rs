@@ -1,5 +1,6 @@
 //! Safe paths for received files: a peer must never be able to write outside
 //! the receive folder, overwrite existing files, or fill the disk.
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::types::FileEntry;
@@ -13,7 +14,9 @@ pub enum PathError {
 }
 
 const FORBIDDEN_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
-const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL"];
+const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+/// Longest file name the common file systems accept, in bytes.
+const MAX_COMPONENT_BYTES: usize = 255;
 
 /// Turns a peer-supplied relative path (`/` or `\` separated) into a safe
 /// relative [`PathBuf`], or rejects it.
@@ -36,11 +39,15 @@ pub fn sanitize_rel_path(p: &str) -> Result<PathBuf, PathError> {
         if comp.ends_with('.') || comp.ends_with(' ') {
             return bad("trailing dot or space");
         }
-        let stem = comp.split('.').next().unwrap_or("").to_ascii_uppercase();
-        let numbered = (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit()
-            && stem.as_bytes()[3] != b'0';
+        if comp.len() > MAX_COMPONENT_BYTES {
+            return bad("name too long");
+        }
+        // Windows ignores spaces before the first dot ("NUL .txt" is still the
+        // device) and counts the superscript digits as port numbers too.
+        let stem = comp.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+        let numbered = ["COM", "LPT"].iter().any(|dev| {
+            stem.strip_prefix(dev).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+        });
         if RESERVED.contains(&stem.as_str()) || numbered {
             return bad("reserved Windows name");
         }
@@ -50,11 +57,33 @@ pub fn sanitize_rel_path(p: &str) -> Result<PathBuf, PathError> {
 }
 
 /// Every path of an offer must be safe, otherwise the whole offer is refused.
+/// So is an offer that names a file twice (both would be written to the same
+/// `.part`) or whose sizes do not add up to a real number.
 pub fn validate_offer(files: &[FileEntry]) -> Result<(), PathError> {
+    if files.is_empty() {
+        return Err(PathError::Invalid("no files".into()));
+    }
+    let mut seen = HashSet::with_capacity(files.len());
+    let mut total: u64 = 0;
     for f in files {
-        sanitize_rel_path(&f.rel_path)?;
+        let path = sanitize_rel_path(&f.rel_path)?;
+        if !seen.insert(same_file_key(&path)) {
+            return Err(PathError::Invalid(format!("{:?}: listed twice", f.rel_path)));
+        }
+        total = total.checked_add(f.size).ok_or_else(|| PathError::Invalid("total size too large".into()))?;
     }
     Ok(())
+}
+
+/// Two paths with the same key are the same file on the receiving disk.
+fn same_file_key(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    // Windows, macOS and Android shared storage ignore case.
+    if cfg!(any(windows, target_os = "macos", target_os = "android")) {
+        s.to_lowercase()
+    } else {
+        s.into_owned()
+    }
 }
 
 /// `name.ext` → `name (1).ext`, `name (2).ext`, … until the path is free.

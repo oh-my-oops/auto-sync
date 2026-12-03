@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::net::UdpSocket;
 
-use super::{on_candidate, set_status, SourceState};
+use super::{on_announced, set_status, SourceState};
 use crate::node::Inner;
 use crate::types::Hello;
 
@@ -89,9 +89,7 @@ async fn run(inner: Arc<Inner>, sock: Arc<UdpSocket>, udp_port: Option<u16>, fix
                 if p.autosync != "1" || p.hello.device_id == inner.identity.device_id {
                     continue;
                 }
-                let addr = SocketAddr::new(from.ip(), p.hello.port);
-                let inner = inner.clone();
-                tokio::spawn(async move { on_candidate(&inner, addr, Some(p.hello.device_id), "broadcast").await });
+                on_announced(&inner, SocketAddr::new(from.ip(), p.hello.port), p.hello.device_id, "broadcast");
             }
         }
     };
