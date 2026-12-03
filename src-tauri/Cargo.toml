@@ -1,6 +1,6 @@
 [package]
 name = "autosync-app"
-version = "0.1.0"
+version = "0.2.0"
 description = "AutoSync — clipboard & file sync between your devices"
 edition = "2021"
 
