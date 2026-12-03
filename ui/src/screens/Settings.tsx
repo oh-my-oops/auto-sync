@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Check, FolderOpen, Globe, History, Keyboard, Power, Radio, RadioTower, ShieldCheck, SlidersHorizontal, TriangleAlert } from "lucide-react";
 import { api, errorText, type Config, type SourceStatus } from "../api";
+import { UpdateAction } from "../components/Update";
 import { Empty, PageHeader, Toggle, ViaChip, useApp } from "../components/ui";
 
 const MB = 1024 * 1024;
@@ -63,6 +65,39 @@ function SourceRow({ s }: { s: SourceStatus }) {
         <span className="chip c-off">Tắt</span>
       )}
     </div>
+  );
+}
+
+/** This version, and the newer one if a check found it. */
+function UpdateRow() {
+  const { update, checkUpdate } = useApp();
+  const [version, setVersion] = useState("");
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getVersion().then(setVersion, () => {});
+  }, []);
+  const check = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      if (!(await checkUpdate())) setStatus("Đang dùng bản mới nhất");
+    } catch (e) {
+      setStatus("Không kiểm tra được: " + errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Row title={"AutoSync " + version} sub={update ? "Có bản mới " + update.version : (status ?? "Tự kiểm tra mỗi 6 giờ")}>
+      {update ? (
+        <UpdateAction update={update} />
+      ) : (
+        <button className="btn" disabled={busy} onClick={() => void check()}>
+          {busy ? "Đang kiểm tra…" : "Kiểm tra cập nhật"}
+        </button>
+      )}
+    </Row>
   );
 }
 
@@ -219,6 +254,9 @@ export function Settings() {
               {state.me?.device_id.slice(0, 12)}
             </span>
           </Row>
+
+          <h4>Cập nhật</h4>
+          <UpdateRow />
         </div>
 
         <div className="card health">

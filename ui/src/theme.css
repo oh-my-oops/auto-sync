@@ -148,6 +148,7 @@ button { font: inherit; color: inherit }
 .seg button.on { background: var(--surface-3); color: var(--fg) }
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--warn-soft); border: 1px solid rgba(251,191,36,.25); color: #fde68a; margin-bottom: 14px }
 .banner .grow { color: var(--fg-2) }
+.banner.info { background: rgba(59,130,246,.10); border-color: rgba(96,165,250,.30); color: #93c5fd }
 .clist { display: flex; flex-direction: column; gap: 8px }
 .citem { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--border); transition: .15s var(--ease); cursor: pointer; text-align: left; width: 100% }
 .citem:hover { border-color: var(--border-strong); background: var(--surface-2) }

@@ -3,6 +3,7 @@
 mod commands;
 #[cfg(desktop)]
 mod tray;
+mod update;
 
 use std::sync::Arc;
 
@@ -106,7 +107,8 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
-        ));
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(target_os = "android")]
     let builder = builder
@@ -179,6 +181,8 @@ pub fn run() {
             commands::take_share,
             commands::share_text,
             commands::pick_files,
+            update::check_update,
+            update::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while running AutoSync")

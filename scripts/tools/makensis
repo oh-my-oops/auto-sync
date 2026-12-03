@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# makensis for Tauri's NSIS bundler on Linux, run in a container (NSIS is not in the
+# Arch repos). The image is built on first use. The repo, ~/.cache and /tmp are mounted at
+# the same paths, so the absolute paths Tauri passes keep working.
+set -euo pipefail
+IMG=localhost/autosync-makensis
+CT=$(command -v podman || command -v docker)
+if ! "$CT" image exists "$IMG" 2>/dev/null; then
+  printf 'FROM docker.io/library/debian:13\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nsis >/dev/null && rm -rf /var/lib/apt/lists/*\n' |
+    "$CT" build -q -t "$IMG" -f - . >/dev/null
+fi
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$HOME/.cache"
+exec "$CT" run --rm -i -v "$REPO:$REPO" -v "$HOME/.cache:$HOME/.cache" -v /tmp:/tmp -w "$PWD" "$IMG" makensis "$@"

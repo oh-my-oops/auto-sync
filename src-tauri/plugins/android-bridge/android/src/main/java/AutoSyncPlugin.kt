@@ -15,6 +15,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Base64
 import android.view.View
 import android.webkit.WebView
@@ -33,6 +34,8 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -239,6 +242,62 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject("service: ${e.message}")
         }
+    }
+
+    /** GET over HTTPS (redirects followed), for the update manifest. */
+    @Command
+    fun fetchText(invoke: Invoke) {
+        val url = invoke.getArgs().getString("url") ?: return invoke.reject("url missing")
+        Thread {
+            try {
+                val text = download(url).inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                invoke.resolve(JSObject().put("text", text))
+            } catch (e: Exception) {
+                invoke.reject("download failed: ${e.message}")
+            }
+        }.start()
+    }
+
+    /**
+     * Update: downloads the APK and opens Android's installer, which asks the user.
+     * Android installs it only if it is signed with the same key as this app.
+     * Without "install unknown apps" for AutoSync, opens that setting instead.
+     */
+    @Command
+    fun installApk(invoke: Invoke) {
+        val url = invoke.getArgs().getString("url") ?: return invoke.reject("url missing")
+        if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+            activity.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            invoke.resolve(JSObject().put("needsPermission", true))
+            return
+        }
+        Thread {
+            try {
+                val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
+                val f = File(dir, "AutoSync.apk")
+                download(url).inputStream.use { input -> f.outputStream().use { input.copyTo(it) } }
+                val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", f)
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                invoke.resolve(JSObject().put("needsPermission", false))
+            } catch (e: Exception) {
+                invoke.reject("update download failed: ${e.message}")
+            }
+        }.start()
+    }
+
+    private fun download(url: String): HttpURLConnection {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000
+        c.readTimeout = 60_000
+        if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}")
+        return c
     }
 
     /** In-app file picker: copies the picked documents to the cache so Rust gets real paths. */

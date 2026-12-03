@@ -1,7 +1,7 @@
 // Small shared building blocks and the app context.
 import { createContext, useContext, type ReactNode } from "react";
 import { Globe, Laptop, Monitor, Smartphone, Terminal, TriangleAlert, Wifi, X } from "lucide-react";
-import type { Platform, Via } from "../api";
+import type { Platform, UpdateInfo, Via } from "../api";
 import { dismissWarning, type AppState } from "../lib/state";
 
 export type Screen = "devices" | "clipboard" | "transfers" | "settings";
@@ -14,6 +14,9 @@ export interface AppCtx {
   go: (s: Screen) => void;
   /** Shows a warning toast (e.g. a failed command). */
   warn: (message: string) => void;
+  /** A newer release, if the last check found one. */
+  update: UpdateInfo | null;
+  checkUpdate: () => Promise<UpdateInfo | null>;
 }
 
 export const AppContext = createContext<AppCtx | null>(null);

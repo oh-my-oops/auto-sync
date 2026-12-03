@@ -129,6 +129,14 @@ export interface Snapshot {
   platform: "desktop" | "android";
 }
 
+/** A newer release (src-tauri/src/update.rs). */
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+  /** install: one click; package: update with the package manager; android: Android's installer. */
+  how: "install" | "package" | "android";
+}
+
 export const api = {
   snapshot: () => invoke<Snapshot>("snapshot"),
   setConfig: (config: Config) => invoke<void>("set_config", { config }),
@@ -149,6 +157,9 @@ export const api = {
   cancelTransfer: (id: string) => invoke<void>("cancel_transfer", { id }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   // Android only
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  /** false (Android): the user must first allow AutoSync to install apps. */
+  installUpdate: () => invoke<boolean>("install_update"),
   takeShare: () => invoke<SharedItems | null>("take_share"),
   shareText: (text: string) => invoke<ClipItem>("share_text", { text }),
   pickFilesAndroid: () => invoke<string[]>("pick_files"),

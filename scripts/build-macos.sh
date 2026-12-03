@@ -2,7 +2,8 @@
 # Build AutoSync.app on the Mac over SSH and install it in /Applications.
 # The UI is built here (the Mac has no bun); the Mac needs Rust + cargo-tauri.
 # Usage: scripts/build-macos.sh [user@host]          build + install on the Mac
-#        scripts/build-macos.sh --zip OUT.zip [host]  build, zip the .app here, no install
+#        scripts/build-macos.sh --zip OUT.zip [host]  build, zip the .app here, no install;
+#            also OUT.app.tar.gz (OUT without .zip), the payload of in-app updates
 # The host defaults to MAC_HOST, read from ~/.config/autosync/release.env if set there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,6 +28,9 @@ APP=../target/release/bundle/macos/AutoSync.app
 if [ -n "$ZIP" ]; then
   rm -f ../AutoSync-macos.zip
   ditto -c -k --keepParent "\$APP" ../AutoSync-macos.zip
+  # In-app updates (tauri-plugin-updater) take a .tar.gz of the .app.
+  # No AppleDouble ._ files or xattrs: the updater would unpack them next to the app.
+  COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf ../AutoSync-macos.app.tar.gz -C "\$(dirname "\$APP")" AutoSync.app
   rm -rf ../target/release/build ../target/release/deps ../target/release/incremental
   exit 0
 fi
@@ -43,5 +47,6 @@ REMOTE_SCRIPT
 if [ -n "$ZIP" ]; then
   mkdir -p "$(dirname "$ZIP")"
   scp -q "$HOST:autosync-build/AutoSync-macos.zip" "$ZIP"
+  scp -q "$HOST:autosync-build/AutoSync-macos.app.tar.gz" "$(dirname "$ZIP")/$(basename "$ZIP" .zip).app.tar.gz"
   echo "Built $ZIP ($(du -h "$ZIP" | cut -f1))"
 fi

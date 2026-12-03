@@ -50,5 +50,16 @@
         "depends": []
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE0OTY3RjIwNEE3NjcxMjUKUldRbGNYWktJSCtXcElZd0UyUmFORmVoVHUrODNEb0c2UXdSYXlhOVhuZUwwcVhZOVN3am82TjcK",
+      "endpoints": [
+        "https://github.com/oh-my-oops/auto-sync/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

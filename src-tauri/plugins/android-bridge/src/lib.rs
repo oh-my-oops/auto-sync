@@ -70,6 +70,28 @@ impl<R: Runtime> Bridge<R> {
         Ok(p.paths)
     }
 
+    /// GET over HTTPS (the update manifest).
+    pub async fn fetch_text(&self, url: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Text {
+            text: String,
+        }
+        let t: Text = self.0.run_mobile_plugin_async("fetchText", serde_json::json!({ "url": url })).await.map_err(|e| anyhow!("{e}"))?;
+        Ok(t.text)
+    }
+
+    /// Downloads the APK at `url` and opens Android's installer. `false`: the user
+    /// first has to allow AutoSync to install apps (that setting was opened).
+    pub async fn install_apk(&self, url: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Started {
+            #[serde(rename = "needsPermission")]
+            needs_permission: bool,
+        }
+        let s: Started = self.0.run_mobile_plugin_async("installApk", serde_json::json!({ "url": url })).await.map_err(|e| anyhow!("{e}"))?;
+        Ok(!s.needs_permission)
+    }
+
     pub fn write_text(&self, text: &str) -> Result<()> {
         self.clipboard().write(&ClipContent::Text { text: text.to_string() })
     }

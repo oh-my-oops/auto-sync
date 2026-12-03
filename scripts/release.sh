@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Phát hành AutoSync (theo kiểu scripts/release.sh của vgo):
-#   test → tăng version → commit + tag → build Linux (.deb/.rpm/.AppImage), Windows (.exe),
-#   macOS (.app.zip, build trên Mac qua SSH), Android (.apk) → push → GitHub Release
+#   test → tăng version → commit + tag → build Linux (.deb/.rpm/.AppImage), Windows (bộ cài
+#   -setup.exe), macOS (.app.zip + .app.tar.gz, build trên Mac qua SSH), Android (.apk)
+#   → ký các gói cập nhật + latest.json (cập nhật OTA trong app) → push → GitHub Release
 #   → kho chung https://pkg.ohmyoops.org (pacman + apt + dnf, scripts/publish-pkgs.sh).
 #
 #   scripts/release.sh [patch|minor|major|vX.Y.Z] [--dry-run] [--no-apk] [--no-mac] [--no-win] [--no-pkg] [-y]
@@ -51,6 +52,10 @@ export PATH="$PATH:$HOME/.cargo/bin"
 for c in git cargo bun jq; do
   command -v "$c" >/dev/null || fail "Thiếu lệnh: $c"
 done
+# Khoá ký bản cập nhật OTA: khoá công khai nằm trong tauri.conf.json, app đã cài chỉ nhận
+# bản ký bằng khoá này. Mất khoá thì các máy phải tự cài lại bản mới bằng tay.
+UPD_KEY=~/.config/autosync/updater.key
+[[ -f $UPD_KEY ]] || fail "Thiếu khoá ký bản cập nhật $UPD_KEY (không tạo khoá mới: app đã cài sẽ từ chối bản ký bằng khoá khác)"
 (( NO_WIN )) || command -v cargo-xwin >/dev/null ||
   fail "Thiếu cargo-xwin để build bản Windows (cargo install --locked cargo-xwin), hoặc chạy với --no-win"
 (( NO_APK )) || [[ -f ~/.config/autosync/release.jks ]] ||
@@ -110,8 +115,9 @@ echo    "  ───────────────────────
 echo -e "  Version:  ${LATEST_TAG:-chưa có tag} (app $APP_VER) → ${GREEN}$NEW${NC}  (Android versionCode $CODE)"
 echo    "  GitHub:   https://github.com/$REPO/releases/tag/$NEW"
 echo    "  Linux:    .deb .rpm .AppImage"
-echo    "  Windows:  $( ((NO_WIN)) && echo bỏ qua || echo .exe)"
-echo    "  macOS:    $( ((NO_MAC)) && echo bỏ qua || echo ".app.zip (build trên $MAC_HOST)")"
+echo    "  Windows:  $( ((NO_WIN)) && echo bỏ qua || echo -setup.exe)"
+echo    "  macOS:    $( ((NO_MAC)) && echo bỏ qua || echo ".app.zip + .app.tar.gz (build trên $MAC_HOST)")"
+echo    "  OTA:      latest.json (các máy đã cài tự thấy bản mới)"
 echo    "  Android:  $( ((NO_APK)) && echo bỏ qua || echo .apk)"
 echo    "  Kho gói:  $( ((NO_PKG)) && echo bỏ qua || echo "pkg.ohmyoops.org (arch, ubuntu24.04/26.04, debian13, fedora45)")"
 echo    "  ─────────────────────────────────────"
@@ -180,17 +186,17 @@ ok "Linux: ${#ASSETS[@]} gói"
 
 if (( ! NO_WIN )); then
   info "Build Windows (cargo-xwin)…"
-  scripts/build-windows.sh "$OUT/AutoSync-$NEW-windows-x64.exe" >>"$LOG" 2>&1 || fail "Build Windows lỗi, xem $LOG"
-  ASSETS+=("$OUT/AutoSync-$NEW-windows-x64.exe")
-  ok "Windows: AutoSync-$NEW-windows-x64.exe"
+  scripts/build-windows.sh "$OUT/AutoSync-$NEW-windows-x64-setup.exe" >>"$LOG" 2>&1 || fail "Build Windows lỗi, xem $LOG"
+  ASSETS+=("$OUT/AutoSync-$NEW-windows-x64-setup.exe")
+  ok "Windows: AutoSync-$NEW-windows-x64-setup.exe"
 fi
 
 if (( ! NO_MAC )); then
   info "Build macOS trên $MAC_HOST (vài phút)…"
   scripts/build-macos.sh --zip "$OUT/AutoSync-$NEW-macos-arm64.zip" "$MAC_HOST" >>"$LOG" 2>&1 ||
     fail "Build macOS lỗi, xem $LOG"
-  ASSETS+=("$OUT/AutoSync-$NEW-macos-arm64.zip")
-  ok "macOS: AutoSync-$NEW-macos-arm64.zip"
+  ASSETS+=("$OUT/AutoSync-$NEW-macos-arm64.zip" "$OUT/AutoSync-$NEW-macos-arm64.app.tar.gz")
+  ok "macOS: AutoSync-$NEW-macos-arm64.zip + .app.tar.gz"
 fi
 
 if (( ! NO_APK )); then
@@ -205,8 +211,34 @@ if (( ! NO_APK )); then
   ok "Android: AutoSync-$NEW-android-arm64.apk"
 fi
 
+# ── Cập nhật OTA: ký từng gói, ghi latest.json ───────────────────────
+# Khoá tìm theo {os}-{arch}-{kiểu gói}: Linux chỉ có AppImage (cài từ kho gói thì
+# pacman/apt/dnf cập nhật), Windows bộ cài NSIS, macOS .app.tar.gz; Android là của app.
+NOTES=$OUT/notes.md
+: >"$NOTES"
+if [[ -f CHANGELOG.md ]]; then
+  awk -v h="## $NEW" 'index($0, h) == 1 {on = 1; next} on && /^## v/ {exit} on' CHANGELOG.md >"$NOTES"
+fi
+info "Ký gói cập nhật + latest.json…"
+URL=https://github.com/$REPO/releases/download/$NEW
+mkdir -p "$OUT/sig"
+jq -n --arg v "$NUM" --rawfile notes "$NOTES" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  '{version: $v, notes: ($notes | sub("^\\s+"; "") | sub("\\s+$"; "")), pub_date: $date, platforms: {}}' >"$OUT/latest.json"
+add_platform() { # key file
+  [[ -f $2 ]] || return 0
+  bunx @tauri-apps/cli@2 signer sign -f "$UPD_KEY" -p "" "$2" >>"$LOG" 2>&1 || fail "Ký $2 lỗi, xem $LOG"
+  mv "$2.sig" "$OUT/sig/"
+  jq --arg k "$1" --arg url "$URL/$(basename "$2")" --rawfile sig "$OUT/sig/$(basename "$2").sig" \
+    '.platforms[$k] = {url: $url, signature: $sig}' "$OUT/latest.json" >"$OUT/latest.json.tmp"
+  mv "$OUT/latest.json.tmp" "$OUT/latest.json"
+}
+add_platform linux-x86_64-appimage "$OUT/AutoSync-$NEW-linux-x86_64.AppImage"
+add_platform windows-x86_64-nsis "$OUT/AutoSync-$NEW-windows-x64-setup.exe"
+add_platform darwin-aarch64-app "$OUT/AutoSync-$NEW-macos-arm64.app.tar.gz"
+add_platform android-aarch64 "$OUT/AutoSync-$NEW-android-arm64.apk"
+ok "latest.json: $(jq -r '.platforms | keys | join(", ")' "$OUT/latest.json")"
 (cd "$OUT" && sha256sum AutoSync-* >SHA256SUMS)
-ASSETS+=("$OUT/SHA256SUMS")
+ASSETS+=("$OUT/latest.json" "$OUT/SHA256SUMS")
 
 if (( ! NO_PKG )); then
   info "Dựng gói distro + cài thử trong container…"
@@ -229,10 +261,6 @@ git push -q origin "$NEW"
 PUSHED=1
 trap - EXIT
 
-NOTES=$OUT/notes.md
-if [[ -f CHANGELOG.md ]]; then
-  awk -v h="## $NEW" 'index($0, h) == 1 {on = 1; next} on && /^## v/ {exit} on' CHANGELOG.md >"$NOTES"
-fi
 NOTE_ARGS=(--generate-notes)
 [[ -s $NOTES ]] && NOTE_ARGS=(--notes-file "$NOTES")
 gh release create "$NEW" "${ASSETS[@]}" --repo "$REPO" --title "AutoSync $NEW" "${NOTE_ARGS[@]}"

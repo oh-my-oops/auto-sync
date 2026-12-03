@@ -4,6 +4,7 @@ import { api, errorText, onCoreEvent, SHARE_EVENT, type SharedItems } from "./ap
 import { MobileNav } from "./components/MobileNav";
 import { PairRequests } from "./components/PairDialog";
 import { Sidebar } from "./components/Sidebar";
+import { UpdateBanner, useUpdateCheck } from "./components/Update";
 import { AppContext, Toasts, type AppCtx, type Screen } from "./components/ui";
 import { applyEvent, emptyState, fromSnapshot, needsSnapshot, type AppState } from "./lib/state";
 import { Clipboard } from "./screens/Clipboard";
@@ -72,7 +73,11 @@ export default function App() {
     };
   }, [refresh, refreshSoon]);
 
-  const ctx: AppCtx = useMemo(() => ({ state, setState, refresh, go: setScreen, warn }), [state, setState, refresh, warn]);
+  const [update, checkUpdate] = useUpdateCheck();
+  const ctx: AppCtx = useMemo(
+    () => ({ state, setState, refresh, go: setScreen, warn, update, checkUpdate }),
+    [state, setState, refresh, warn, update, checkUpdate],
+  );
   const Current = SCREENS[screen];
 
   return (
@@ -80,6 +85,7 @@ export default function App() {
       <div className="app">
         <Sidebar screen={screen} />
         <main className="content">
+          <UpdateBanner />
           <Current />
         </main>
         <MobileNav screen={screen} />

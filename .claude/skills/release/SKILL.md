@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut an AutoSync release — write the CHANGELOG section, then run scripts/release.sh (tests, version bump, tag, Linux .deb/.rpm/.AppImage, Windows .exe, macOS .app.zip built on the Mac over SSH, Android .apk, GitHub Release) and verify the result. Use when the user asks to "release", "cắt release", "phát hành AutoSync", or invokes /release.
+description: Cut an AutoSync release — write the CHANGELOG section, then run scripts/release.sh (tests, version bump, tag, Linux .deb/.rpm/.AppImage, Windows -setup.exe, macOS .app.zip + .app.tar.gz built on the Mac over SSH, Android .apk, signed latest.json for in-app updates, GitHub Release) and verify the result. Use when the user asks to "release", "cắt release", "phát hành AutoSync", or invokes /release.
 ---
 
 # Release AutoSync
@@ -26,6 +26,9 @@ Run in parallel:
   answer, else offer `--no-mac`. `MAC_HOST=user@host` lives only in that local file, never in git.
 - `~/.config/autosync/release.jks` exists. Never change the signing key: installed apps only
   update when the APK is signed with the same key. Never print `keystore.pass`.
+- `~/.config/autosync/updater.key` exists (in-app updates). Its public key is in
+  `src-tauri/tauri.conf.json`; never generate a new one and never print the private key.
+- Windows installer: `podman` works (makensis runs in a container, `scripts/tools/makensis`).
 - Package repo (skip with `--no-pkg`): GPG key "oh-my-oops packages" on this machine,
   `~/.config/oh-my-oops/r2.env` readable (never print it), `~/Projects/vgo/packaging` present.
 - On the CachyOS PC, turn crash logging on before any cargo build (PPM memory
@@ -69,8 +72,11 @@ commit by itself; fix and rerun.
 ## 5. Verify (every time)
 
 - `gh release view vX.Y.Z --repo oh-my-oops/auto-sync --json assets,body` → assets
-  `AutoSync-vX.Y.Z-linux-x86_64.{deb,rpm,AppImage}`, `-windows-x64.exe`, `-macos-arm64.zip`,
-  `-android-arm64.apk`, `SHA256SUMS`; body is the CHANGELOG section.
+  `AutoSync-vX.Y.Z-linux-x86_64.{deb,rpm,AppImage}`, `-windows-x64-setup.exe`,
+  `-macos-arm64.zip`, `-macos-arm64.app.tar.gz`, `-android-arm64.apk`, `latest.json`,
+  `SHA256SUMS`; body is the CHANGELOG section.
+- `curl -sL https://github.com/oh-my-oops/auto-sync/releases/latest/download/latest.json | jq '.version, (.platforms | keys)'`
+  → the new version and `android-aarch64, darwin-aarch64-app, linux-x86_64-appimage, windows-x86_64-nsis`.
 - The script already checked the APK's `versionName`, installed every distro package in a
   container, and checked that the apt index on pkg.ohmyoops.org lists the new version.
 
@@ -79,7 +85,8 @@ commit by itself; fix and rerun.
 Short: tag, release URL, asset list with sizes, and how to install:
 - Linux: from https://pkg.ohmyoops.org (`pacman -Syu` / `apt upgrade` / `dnf upgrade` once the
   repo is added), or the `.deb` / `.rpm` / `.AppImage` from the release page.
-- Windows: run the `.exe`; allow it through the firewall when Windows asks.
+- Windows: run the `-setup.exe` (it opens the firewall ports itself).
+- Already installed (a version with in-app updates): Cài đặt → Cập nhật, or the banner.
 - macOS: unzip, move to Applications, then `xattr -dr com.apple.quarantine /Applications/AutoSync.app`
   (the app is not signed by Apple).
 - Android: install the `.apk` (same signing key, so it updates in place).
