@@ -153,10 +153,14 @@ button { font: inherit; color: inherit }
 .citem:hover { border-color: var(--border-strong); background: var(--surface-2) }
 .citem.cur { border-color: rgba(52,211,153,.35); background: linear-gradient(90deg,rgba(52,211,153,.08),transparent 40%),var(--surface) }
 .ctype { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); color: var(--fg-2); flex: none }
+.dialog:has(.cpreview) { width: 640px; text-align: left }
+.cpreview { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 12px; padding: 12px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--border) }
+img.cpreview { display: block; max-width: 100%; margin: 0 auto 12px; padding: 0; object-fit: contain }
 .cthumb { width: 64px; height: 40px; border-radius: 8px; flex: none; object-fit: cover; background: var(--surface-3) }
 .cmeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-3); margin-top: 3px }
 .cmeta .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--fg-3) }
 .citem .hover-act { opacity: 0; transition: .15s } .citem:hover .hover-act, .citem:focus-within .hover-act { opacity: 1 }
+@media (hover: none) { .citem .hover-act { display: none } }
 
 /* ---------- transfers ---------- */
 .tcard { padding: 16px; display: flex; flex-direction: column; gap: 12px }

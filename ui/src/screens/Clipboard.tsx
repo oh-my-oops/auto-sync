@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Check, ClipboardList, Copy, Laptop, Link, Monitor, Search, Send, Smartphone, Terminal, Trash2, TriangleAlert, Type } from "lucide-react";
+import { Check, ClipboardList, Copy, Eye, Laptop, Link, Monitor, Search, Send, Smartphone, Terminal, Trash2, TriangleAlert, Type } from "lucide-react";
 import { api, errorText, type ClipItem, type Platform } from "../api";
+import { Modal } from "../components/PairDialog";
 import { Empty, PageHeader, useApp } from "../components/ui";
 import { formatAgo, formatBytes } from "../lib/format";
 import { dismissWarning } from "../lib/state";
@@ -28,6 +29,7 @@ export function Clipboard() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<ClipItem | null>(null);
 
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -190,10 +192,55 @@ export function Clipboard() {
                     Copy
                   </span>
                 )}
+                <button
+                  className="btn ghost icon"
+                  aria-label="Xem"
+                  title="Xem"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreview(c);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <Eye size={18} />
+                </button>
               </div>
             );
           })}
         </div>
+      )}
+
+      {preview && (
+        <Modal label="Xem mục clipboard" onClose={() => setPreview(null)}>
+          {preview.content.kind === "image" ? (
+            <img className="cpreview" alt="Ảnh trong clipboard" src={"data:image/png;base64," + preview.content.png} />
+          ) : (
+            <div className="cpreview selectable">{preview.content.text}</div>
+          )}
+          <div className="cmeta">
+            <PlatformIcon platform={origin(preview.origin).platform} />
+            {origin(preview.origin).name}
+            <span className="sep" />
+            {formatAgo(preview.created_at)}
+          </div>
+          <div className="act">
+            <button className="btn" onClick={() => setPreview(null)}>
+              Đóng
+            </button>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => {
+                const id = preview.id;
+                setPreview(null);
+                void run(() => api.copyFromHistory(id));
+              }}
+            >
+              <Copy size={18} />
+              Copy
+            </button>
+          </div>
+        </Modal>
       )}
     </>
   );
