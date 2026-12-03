@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.2.0 [2026-12-04]
+
+App tự cập nhật được, ghép đôi an toàn hơn, và xem trước được mục trong lịch sử clipboard. Bản 0.1.0 chưa có cập nhật trong app nên lần này cần cài tay một lần; từ bản sau app tự báo và tự cập nhật.
+
+### Thêm
+- Cập nhật ngay trong app: tự kiểm tra bản mới mỗi 6 giờ và hiện dòng "Có bản mới" ở mọi màn hình, hoặc vào Cài đặt → Cập nhật. macOS, Windows và bản AppImage bấm "Cập nhật" là tự tải, kiểm tra chữ ký, cài rồi mở lại. Android tải APK rồi mở trình cài của Android. Linux cài từ pkg.ohmyoops.org thì cập nhật bằng pacman / apt / dnf như mọi gói khác.
+- Clipboard: nút xem (con mắt) để đọc trọn đoạn chữ dài hoặc xem ảnh cỡ lớn, không còn phải copy mới xem được.
+
+### Sửa
+- Ghép đôi an toàn hơn: mã 6 số do cả hai máy cùng tạo nên máy lạ không thể đoán hay ép mã; cả hai máy đều phải xác nhận mã và chỉ lưu khi cả hai cùng đồng ý; rớt mạng đúng lúc ghép đôi không còn để một bên ghép, một bên không.
+- Máy lạ trong mạng không thể gửi dồn yêu cầu ghép đôi để chiếm hết chỗ.
+- Khoá và dữ liệu của AutoSync chỉ tài khoản của anh đọc được; "Mở thư mục" chỉ mở các thư mục nhận file.
+- Android: app khác không thể giả lệnh "Gửi clipboard" hay lấy file riêng của AutoSync qua chia sẻ.
+
+### Khác
+- Windows giờ có bộ cài (`-setup.exe`), tự mở cổng tường lửa khi cài.
+- Máy còn bản 0.1.0 không ghép đôi mới được với bản này: nên cập nhật mọi máy lên 0.2.0.
+
 ## v0.1.0 [2026-12-02]
 
 Bản đầu tiên: đồng bộ clipboard và gửi file giữa các máy của anh (macOS, Linux, Windows, Android) qua mạng nhà hoặc Tailscale, không cần máy chủ.
