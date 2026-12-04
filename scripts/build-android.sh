@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+# Same JDK as the shell rc sets (Android Studio's JBR); CI jobs do not read ~/.bashrc.
+export JAVA_HOME="${JAVA_HOME:-/opt/android-studio/jbr}"
 # NDK r28+ links with 16 KB pages (needed on Android 15+ devices).
 export NDK_HOME="${NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"

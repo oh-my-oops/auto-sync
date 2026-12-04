@@ -1,0 +1,29 @@
+name: release
+
+# A new v* tag (made by `scripts/release.sh patch --tag-only`) is built and released on the
+# self-hosted runner on anh's PC: scripts/test.sh → Linux, Windows, macOS (on the Mac over
+# SSH), Android → GitHub Release + latest.json (OTA) → pkg.ohmyoops.org.
+# The Mac must be on; if it is not, the job fails: turn it on and re-run the job.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: [self-hosted, home]
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Keep target/, node_modules and the Gradle build between runs so builds are incremental.
+          clean: false
+      - run: scripts/release.sh --from-tag "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

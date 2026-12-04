@@ -5,15 +5,22 @@
 #   → ký các gói cập nhật + latest.json (cập nhật OTA trong app) → push → GitHub Release
 #   → kho chung https://pkg.ohmyoops.org (pacman + apt + dnf, scripts/publish-pkgs.sh).
 #
-#   scripts/release.sh [patch|minor|major|vX.Y.Z] [--dry-run] [--no-apk] [--no-mac] [--no-win] [--no-pkg] [-y]
+#   scripts/release.sh [patch|minor|major|vX.Y.Z] [--dry-run] [--tag-only] [--no-apk] [--no-mac] [--no-win] [--no-pkg] [-y]
+#   scripts/release.sh --from-tag vX.Y.Z [--dry-run] [--no-apk] [--no-mac] [--no-win] [--no-pkg]
 #
 #   patch (mặc định) 0.1.0 → 0.1.1 · minor → 0.2.0 · major → 1.0.0 · hoặc ghi rõ vX.Y.Z
 #   --dry-run  chỉ build + kiểm từ cây làm việc hiện tại; không commit, tag, push, đăng gì
+#   --tag-only chỉ tăng version, commit, tag rồi push (vài giây); CI test + build + đăng
+#   --from-tag test + build + đăng Release + kho gói cho tag vX.Y.Z đã có, HEAD phải đứng
+#              đúng ở tag đó. Workflow .github/workflows/release.yml chạy cái này khi có tag v* mới.
 #   --no-apk   không build APK Android
 #   --no-mac   không build bản macOS (Mac tắt / không SSH được)
 #   --no-win   không build bản Windows
 #   --no-pkg   không đưa gói Linux lên kho pkg.ohmyoops.org
 #   -y         không hỏi xác nhận
+#
+# Cách phát hành thường ngày: `scripts/release.sh patch --tag-only` trên máy mình, runner
+# tự host (label home) thấy tag thì build mọi bản (Mac phải bật để SSH vào được) + đăng.
 #
 # Ghi chú phát hành: nếu CHANGELOG.md có mục "## vX.Y.Z" thì dùng làm nội dung release,
 # không có thì GitHub tự sinh từ danh sách commit.
@@ -29,13 +36,20 @@ RED='\033[0;31m' GREEN='\033[0;32m' YELLOW='\033[1;33m' CYAN='\033[0;36m' NC='\0
 info() { echo -e "${CYAN}▸${NC} $*"; }
 ok()   { echo -e "${GREEN}✓${NC} $*"; }
 warn() { echo -e "${YELLOW}!${NC} $*"; }
-fail() { echo -e "${RED}✗${NC} $*" >&2; exit 1; }
+fail() {
+  echo -e "${RED}✗${NC} $*" >&2
+  # In CI the job log is all anyone sees: show the end of the build log too.
+  if (( ${FROM_TAG:-0} )) && [[ -f ${LOG:-} ]]; then tail -n 80 "$LOG" >&2; fi
+  exit 1
+}
 
-BUMP=patch DRY=0 NO_APK=0 NO_MAC=0 NO_WIN=0 NO_PKG=0 YES=0
+BUMP=patch DRY=0 NO_APK=0 NO_MAC=0 NO_WIN=0 NO_PKG=0 YES=0 TAG_ONLY=0 FROM_TAG=0
 for a in "$@"; do
   case "$a" in
     patch|minor|major|v[0-9]*.[0-9]*.[0-9]*) BUMP=$a ;;
     --dry-run) DRY=1 ;;
+    --tag-only) TAG_ONLY=1 ;;
+    --from-tag) FROM_TAG=1 YES=1 ;;
     --no-apk) NO_APK=1 ;;
     --no-mac) NO_MAC=1 ;;
     --no-win) NO_WIN=1 ;;
@@ -44,6 +58,10 @@ for a in "$@"; do
     *) fail "Tham số lạ: $a (xem đầu file scripts/release.sh)" ;;
   esac
 done
+
+(( TAG_ONLY && FROM_TAG )) && fail "--tag-only và --from-tag không đi chung được"
+(( TAG_ONLY && DRY )) && fail "--tag-only và --dry-run không đi chung được"
+if (( FROM_TAG )) && [[ $BUMP != v* ]]; then fail "--from-tag cần tag dạng vX.Y.Z"; fi
 
 cd "$(git rev-parse --show-toplevel)"
 export PATH="$PATH:$HOME/.cargo/bin"
@@ -55,27 +73,43 @@ done
 # Khoá ký bản cập nhật OTA: khoá công khai nằm trong tauri.conf.json, app đã cài chỉ nhận
 # bản ký bằng khoá này. Mất khoá thì các máy phải tự cài lại bản mới bằng tay.
 UPD_KEY=~/.config/autosync/updater.key
-[[ -f $UPD_KEY ]] || fail "Thiếu khoá ký bản cập nhật $UPD_KEY (không tạo khoá mới: app đã cài sẽ từ chối bản ký bằng khoá khác)"
-(( NO_WIN )) || command -v cargo-xwin >/dev/null ||
-  fail "Thiếu cargo-xwin để build bản Windows (cargo install --locked cargo-xwin), hoặc chạy với --no-win"
-(( NO_APK )) || [[ -f ~/.config/autosync/release.jks ]] ||
-  fail "Thiếu khoá ký APK ~/.config/autosync/release.jks (bản cài sẵn trên máy sẽ không cập nhật được nếu đổi khoá), hoặc chạy với --no-apk"
-(( NO_MAC )) || [[ -n $MAC_HOST ]] ||
-  fail "Chưa đặt MAC_HOST=user@host trong ~/.config/autosync/release.env, hoặc chạy với --no-mac"
-(( NO_MAC )) || ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null ||
-  fail "Không SSH được vào Mac ($MAC_HOST), hoặc chạy với --no-mac"
-if (( ! NO_PKG )); then
-  command -v makepkg >/dev/null || fail "Thiếu makepkg để dựng gói Arch, hoặc chạy với --no-pkg"
-  command -v podman >/dev/null || command -v docker >/dev/null ||
-    fail "Cần podman hoặc docker để cài thử gói từng distro, hoặc chạy với --no-pkg"
-  OMO=${OMO_PACKAGING:-$HOME/Projects/vgo/packaging}
-  gpg --list-secret-keys "$(cat "$OMO/repo/signing-key.fpr" 2>/dev/null)" >/dev/null 2>&1 ||
-    fail "Không có khoá GPG ký kho (hoặc không thấy $OMO), hoặc chạy với --no-pkg"
-  (( DRY )) || [[ -r ~/.config/oh-my-oops/r2.env ]] || fail "Thiếu ~/.config/oh-my-oops/r2.env (khoá R2), hoặc chạy với --no-pkg"
+# --tag-only builds nothing here: the runner checks its own tools when it runs --from-tag.
+if (( ! TAG_ONLY )); then
+  [[ -f $UPD_KEY ]] || fail "Thiếu khoá ký bản cập nhật $UPD_KEY (không tạo khoá mới: app đã cài sẽ từ chối bản ký bằng khoá khác)"
+  (( NO_WIN )) || command -v cargo-xwin >/dev/null ||
+    fail "Thiếu cargo-xwin để build bản Windows (cargo install --locked cargo-xwin), hoặc chạy với --no-win"
+  (( NO_APK )) || [[ -f ~/.config/autosync/release.jks ]] ||
+    fail "Thiếu khoá ký APK ~/.config/autosync/release.jks (bản cài sẵn trên máy sẽ không cập nhật được nếu đổi khoá), hoặc chạy với --no-apk"
+  (( NO_MAC )) || [[ -n $MAC_HOST ]] ||
+    fail "Chưa đặt MAC_HOST=user@host trong ~/.config/autosync/release.env, hoặc chạy với --no-mac"
+  NO_MAC_HINT="hoặc chạy với --no-mac"
+  # CI never skips the Mac on its own: a release without the macOS build would break OTA there.
+  if (( FROM_TAG )); then NO_MAC_HINT="bật Mac lên rồi chạy lại job (Re-run jobs) trên GitHub Actions"; fi
+  (( NO_MAC )) || ssh -o BatchMode=yes -o ConnectTimeout=10 "$MAC_HOST" true 2>/dev/null ||
+    fail "Không SSH được vào Mac ($MAC_HOST), $NO_MAC_HINT"
+  if (( ! NO_PKG )); then
+    command -v makepkg >/dev/null || fail "Thiếu makepkg để dựng gói Arch, hoặc chạy với --no-pkg"
+    command -v podman >/dev/null || command -v docker >/dev/null ||
+      fail "Cần podman hoặc docker để cài thử gói từng distro, hoặc chạy với --no-pkg"
+    OMO=${OMO_PACKAGING:-$HOME/Projects/vgo/packaging}
+    gpg --list-secret-keys "$(cat "$OMO/repo/signing-key.fpr" 2>/dev/null)" >/dev/null 2>&1 ||
+      fail "Không có khoá GPG ký kho (hoặc không thấy $OMO), hoặc chạy với --no-pkg"
+    (( DRY )) || [[ -r ~/.config/oh-my-oops/r2.env ]] || fail "Thiếu ~/.config/oh-my-oops/r2.env (khoá R2), hoặc chạy với --no-pkg"
+  fi
 fi
-if (( ! DRY )); then
-  command -v gh >/dev/null || fail "Thiếu gh (GitHub CLI)"
-  gh auth status >/dev/null 2>&1 || fail "gh chưa đăng nhập: gh auth login"
+if (( FROM_TAG )); then
+  # CI checks out the tag itself (detached HEAD): build exactly that commit.
+  [[ $(git rev-parse HEAD) == $(git rev-parse -q --verify "$BUMP^{commit}") ]] ||
+    fail "HEAD không đứng ở tag $BUMP"
+  if (( ! DRY )); then
+    command -v gh >/dev/null || fail "Thiếu gh (GitHub CLI)"
+    gh auth status >/dev/null 2>&1 || fail "gh chưa đăng nhập (CI: đặt GH_TOKEN)"
+  fi
+elif (( ! DRY )); then
+  if (( ! TAG_ONLY )); then
+    command -v gh >/dev/null || fail "Thiếu gh (GitHub CLI)"
+    gh auth status >/dev/null 2>&1 || fail "gh chưa đăng nhập: gh auth login"
+  fi
   [[ $(git rev-parse --abbrev-ref HEAD) == main ]] || fail "Phải đứng ở nhánh main"
   if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     git status --short --untracked-files=no
@@ -88,7 +122,11 @@ fi
 # ── Tính version ─────────────────────────────────────────────────────
 APP_VER=$(jq -r .version "$CONF")
 LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -1)
-if [[ -z $LATEST_TAG && $BUMP == patch ]]; then
+if (( FROM_TAG )); then
+  NUM=${BUMP#v}
+  [[ $APP_VER == "$NUM" ]] || fail "Tag $BUMP nhưng $CONF ghi version $APP_VER (tag phải do --tag-only tạo)"
+  LATEST_TAG=$BUMP
+elif [[ -z $LATEST_TAG && $BUMP == patch ]]; then
   NUM=$APP_VER   # bản phát hành đầu tiên: giữ version hiện tại
 else
   BASE=$(printf '%s\n%s\n' "${LATEST_TAG#v}" "$APP_VER" | grep . | sort -V | tail -1)
@@ -101,7 +139,7 @@ else
   esac
 fi
 NEW=v$NUM
-if (( ! DRY )); then
+if (( ! DRY && ! FROM_TAG )); then
   git rev-parse -q --verify "refs/tags/$NEW" >/dev/null && fail "Tag $NEW đã có"
   [[ -z $(git ls-remote --tags origin "refs/tags/$NEW") ]] || fail "Tag $NEW đã có trên origin"
 fi
@@ -114,22 +152,29 @@ echo -e "  ${CYAN}Kế hoạch phát hành${NC}$( ((DRY)) && echo ' (chạy th�
 echo    "  ─────────────────────────────────────"
 echo -e "  Version:  ${LATEST_TAG:-chưa có tag} (app $APP_VER) → ${GREEN}$NEW${NC}  (Android versionCode $CODE)"
 echo    "  GitHub:   https://github.com/$REPO/releases/tag/$NEW"
+if (( TAG_ONLY )); then
+echo    "  Build:    CI (runner home) test + build + đăng sau khi push tag"
+else
 echo    "  Linux:    .deb .rpm .AppImage"
 echo    "  Windows:  $( ((NO_WIN)) && echo bỏ qua || echo -setup.exe)"
 echo    "  macOS:    $( ((NO_MAC)) && echo bỏ qua || echo ".app.zip + .app.tar.gz (build trên $MAC_HOST)")"
 echo    "  OTA:      latest.json (các máy đã cài tự thấy bản mới)"
 echo    "  Android:  $( ((NO_APK)) && echo bỏ qua || echo .apk)"
 echo    "  Kho gói:  $( ((NO_PKG)) && echo bỏ qua || echo "pkg.ohmyoops.org (arch, ubuntu24.04/26.04, debian13, fedora45)")"
+fi
 echo    "  ─────────────────────────────────────"
 if (( ! YES )); then
   read -rp "Làm tiếp? (y/N) " r
   [[ $r =~ ^[Yy]$ ]] || exit 0
 fi
 
-# ── Test ─────────────────────────────────────────────────────────────
-info "Chạy scripts/test.sh…"
-scripts/test.sh >/tmp/autosync-release-test.log 2>&1 || fail "Test lỗi, xem /tmp/autosync-release-test.log"
-ok "Test qua"
+# ── Test (--tag-only leaves it to CI) ────────────────────────────────
+if (( ! TAG_ONLY )); then
+  info "Chạy scripts/test.sh…"
+  LOG=/tmp/autosync-release-test.log
+  scripts/test.sh >"$LOG" 2>&1 || fail "Test lỗi, xem $LOG"
+  ok "Test qua"
+fi
 
 # ── Tăng version, commit, tag (huỷ lại nếu bước sau lỗi trước khi push) ──
 PUSHED=0 TAGGED=0 COMMITTED=0
@@ -141,7 +186,7 @@ rollback() {
 }
 trap rollback EXIT
 
-if (( ! DRY )); then
+if (( ! DRY && ! FROM_TAG )); then
   if [[ $NUM != "$APP_VER" ]]; then
     python3 - "$NUM" <<'PY'
 import json, re, sys
@@ -165,6 +210,18 @@ PY
   ok "Tag $NEW$( ((COMMITTED)) && echo ' + commit đổi version') (chưa push)"
 fi
 
+if (( TAG_ONLY )); then
+  info "Push main + tag $NEW…"
+  git push -q origin main
+  git push -q origin "$NEW"
+  PUSHED=1
+  trap - EXIT
+  echo
+  ok "Đã push tag $NEW — CI test + build + đăng Release (Mac phải bật):"
+  echo "  https://github.com/$REPO/actions/workflows/release.yml"
+  exit 0
+fi
+
 # ── Build ────────────────────────────────────────────────────────────
 OUT=dist/$NEW
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -172,7 +229,7 @@ ASSETS=()
 LOG=$OUT/build.log
 
 info "Build Linux (.deb .rpm .AppImage)…"
-(cd ui && bun install --frozen-lockfile) >>"$LOG" 2>&1
+(cd ui && bun install --frozen-lockfile) >>"$LOG" 2>&1 || fail "bun install lỗi, xem $LOG"
 (cd src-tauri && bunx @tauri-apps/cli@2 build --bundles deb,rpm,appimage) >>"$LOG" 2>&1 ||
   fail "Build Linux lỗi, xem $LOG"
 B=src-tauri/target/release/bundle
@@ -255,10 +312,12 @@ if (( DRY )); then
 fi
 
 # ── Push + GitHub Release ────────────────────────────────────────────
-info "Push main + tag $NEW…"
-git push -q origin main
-git push -q origin "$NEW"
-PUSHED=1
+if (( ! FROM_TAG )); then
+  info "Push main + tag $NEW…"
+  git push -q origin main
+  git push -q origin "$NEW"
+  PUSHED=1
+fi
 trap - EXIT
 
 NOTE_ARGS=(--generate-notes)
