@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.1 [2026-12-07]
+
+Sửa popup ghép đôi bị tràn ra ngoài màn hình điện thoại.
+
+### Sửa
+- Popup ghép đôi trên điện thoại giờ nằm gọn trong màn hình: thấy đủ 6 số và hai nút "Từ chối" / "Mã khớp, đồng ý". Popup mã QR, thêm máy bằng IP và xem clipboard cũng vừa màn hình; popup dài thì cuộn được.
+
 ## v0.2.0 [2026-12-04]
 
 App tự cập nhật được, ghép đôi an toàn hơn, và xem trước được mục trong lịch sử clipboard. Bản 0.1.0 chưa có cập nhật trong app nên lần này cần cài tay một lần; từ bản sau app tự báo và tự cập nhật.
