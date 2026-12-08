@@ -101,13 +101,12 @@ class ShareActivity : Activity() {
             finish()
             return
         }
-        AutoSyncPlugin.captured = Pair(System.currentTimeMillis(), json)
-        if (!AutoSyncPlugin.running) {
+        if (!Core.start(this)) {
             Toast.makeText(this, "Mở AutoSync một lần để bắt đầu", Toast.LENGTH_SHORT).show()
             finish()
             return
         }
-        AutoSyncPlugin.sendClip = true
+        Core.sendClipboard(json.toString())
         Toast.makeText(this, "Đang gửi clipboard…", Toast.LENGTH_SHORT).show()
         // Stay focused briefly so Rust can still read the live clipboard.
         main.postDelayed({ finish() }, 1200)

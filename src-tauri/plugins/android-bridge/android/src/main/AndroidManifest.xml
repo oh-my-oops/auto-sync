@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- In-app updates: hand the downloaded APK to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Background sync: start after boot, and ask to run without battery limits. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application>
         <!-- Keeps the process (and the Rust server) alive in the background (Req 9.1). -->
         <service
@@ -11,6 +14,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Peer-to-peer clipboard and file sync server for the user's own devices" />
         </service>
+
+        <!-- Starts the service (and the sync core) after a reboot or an update. -->
+        <receiver
+            android:name="tech.autosync.bridge.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Quick Settings tile "Gửi clipboard" (Req 9.3). -->
         <service

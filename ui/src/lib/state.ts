@@ -43,9 +43,14 @@ export function emptyState(): AppState {
   };
 }
 
-/** Takes the core's data; keeps UI-only parts (prompts, warnings). */
+/** Takes the core's data; keeps UI-only parts (prompts, warnings). Requests
+ * that arrived while no UI was running (Android background service) come
+ * with the snapshot and join the prompts. */
 export function fromSnapshot(s: AppState, snap: Snapshot): AppState {
-  return { ...s, ...snap };
+  const { pair_requests = [], ...data } = snap;
+  const known = new Set(s.pairRequests.map((r) => r.session));
+  const added = pair_requests.filter((r) => !known.has(r.session));
+  return { ...s, ...data, pairRequests: added.length ? [...s.pairRequests, ...added] : s.pairRequests };
 }
 
 /** Events that carry no data: the UI fetches a fresh snapshot. */

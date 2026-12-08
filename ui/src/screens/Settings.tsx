@@ -26,6 +26,41 @@ function isTailscale(addr: string): boolean {
   return parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127;
 }
 
+/** Android: battery limits can stop background sync; offer the system prompt to lift them. */
+function BatteryRow() {
+  const { warn } = useApp();
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    const check = () => void api.backgroundAllowed().then(setAllowed, () => setAllowed(null));
+    check();
+    // Coming back from Android's prompt.
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, []);
+  if (allowed === null) return null;
+  return (
+    <Row
+      title="Không giới hạn pin"
+      sub={
+        allowed
+          ? "Android để AutoSync chạy nền, không tắt để tiết kiệm pin"
+          : "Android có thể tắt AutoSync khi máy nghỉ. Máy OPPO, Xiaomi… cũng nên bật Tự khởi chạy cho AutoSync"
+      }
+    >
+      {allowed ? (
+        <span className="chip c-on">
+          <Check size={12} strokeWidth={2.2} />
+          Đã cho phép
+        </span>
+      ) : (
+        <button className="btn" onClick={() => void api.allowBackground().catch((e) => warn("Không mở được cài đặt pin: " + errorText(e)))}>
+          Cho phép
+        </button>
+      )}
+    </Row>
+  );
+}
+
 function Row({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
     <div className="srow">
@@ -142,7 +177,9 @@ export function Settings() {
   };
 
   const android = state.platform === "android";
-  const sources = state.discovery;
+  // Android cannot run `tailscale status`: the computers on Tailscale find the phone instead.
+  const sources = android ? state.discovery.filter((s) => s.name !== "tailscale") : state.discovery;
+  const onTailscale = (state.me?.addresses ?? []).some(isTailscale);
   const good = sources.filter((s) => s.state.state === "running").length;
   const anyFailed = sources.some((s) => s.state.state === "failed");
   const addrs = state.me?.addresses ?? [];
@@ -224,28 +261,33 @@ export function Settings() {
 
           <h4>Khởi động</h4>
           {android ? (
-            <Row title="Chạy nền" sub="Giữ thông báo AutoSync để nhận file và clipboard khi tắt màn hình">
-              <Toggle label="Chạy nền" on={config.background_service} onChange={(v) => save({ background_service: v })} />
-            </Row>
+            <>
+              <Row title="Chạy nền" sub="Nhận file và clipboard cả khi đóng app, tự chạy lại sau khi khởi động máy">
+                <Toggle label="Chạy nền" on={config.background_service} onChange={(v) => save({ background_service: v })} />
+              </Row>
+              {config.background_service && <BatteryRow />}
+            </>
           ) : (
             <Row title="Chạy khi đăng nhập" sub="Chạy ẩn ở khay hệ thống">
               <Toggle label="Chạy khi đăng nhập" on={config.autostart} onChange={(v) => save({ autostart: v })} />
             </Row>
           )}
-          <Row
-            title="Dò máy qua Tailscale"
-            sub={
-              <>
-                Dùng <span className="mono">tailscale status</span> để tìm máy ở mạng khác
-              </>
-            }
-          >
-            <Toggle
-              label="Dò máy qua Tailscale"
-              on={config.tailscale_discovery}
-              onChange={(v) => save({ tailscale_discovery: v })}
-            />
-          </Row>
+          {!android && (
+            <Row
+              title="Dò máy qua Tailscale"
+              sub={
+                <>
+                  Dùng <span className="mono">tailscale status</span> để tìm máy ở mạng khác
+                </>
+              }
+            >
+              <Toggle
+                label="Dò máy qua Tailscale"
+                on={config.tailscale_discovery}
+                onChange={(v) => save({ tailscale_discovery: v })}
+              />
+            </Row>
+          )}
 
           <h4>Bảo mật</h4>
           <Row title="Mã máy" sub="Các máy khác nhận ra máy này bằng mã này">
@@ -291,6 +333,22 @@ export function Settings() {
           {sources.map((s) => (
             <SourceRow key={s.name} s={s} />
           ))}
+          {android && (
+            <div className="hrow">
+              <div className="hic" style={{ color: "var(--ts)" }}>
+                <Globe size={18} strokeWidth={1.8} />
+              </div>
+              <div className="grow">
+                <b>Tailscale</b>
+                <div className="muted small">
+                  {onTailscale
+                    ? "Máy tính có Tailscale tự tìm thấy máy này; máy đã ghép đôi được gọi qua cả địa chỉ Tailscale"
+                    : "Bật app Tailscale trên máy này để đồng bộ khi khác mạng"}
+                </div>
+              </div>
+              <span className={"chip " + (onTailscale ? "c-on" : "c-off")}>{onTailscale ? "Đã kết nối" : "Chưa bật"}</span>
+            </div>
+          )}
         </div>
       </div>
     </>

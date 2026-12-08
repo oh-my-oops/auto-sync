@@ -498,6 +498,11 @@ impl Node {
         }
     }
 
+    /// Requests from other devices still waiting for the local user's answer.
+    pub fn pair_requests(&self) -> Vec<crate::pairing::PairPrompt> {
+        self.inner.pending.prompts()
+    }
+
     /// The local user's answer to another device's request ([`Event::PairRequest`]).
     pub fn respond_pair(&self, session: &str, accept: bool) {
         if let Some(peer) = self.inner.pending.answer(session, accept) {

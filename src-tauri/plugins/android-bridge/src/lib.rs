@@ -3,9 +3,9 @@
 //!
 //! - [`AndroidClipboard`]: the core's clipboard backend on Android.
 //! - [`start`]: a loop that polls Kotlin for "app resumed" (read the clipboard,
-//!   Req 4.10), "tile pressed" (send the clipboard, Req 9.3) and "share
-//!   arrived" (Req 9.2), and keeps the foreground service in line with the
-//!   "Chạy nền" setting (Req 9.1).
+//!   Req 4.10) and "share arrived" (Req 9.2), and keeps the foreground service
+//!   in line with the "Chạy nền" setting (Req 9.1). The tile (Req 9.3) calls
+//!   the core directly (`Core.sendClipboard`), also without the UI.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,8 +31,6 @@ pub struct Share {
 #[derive(Deserialize)]
 struct Poll {
     resumed: bool,
-    #[serde(rename = "sendClip")]
-    send_clip: bool,
     share: bool,
 }
 
@@ -92,6 +90,22 @@ impl<R: Runtime> Bridge<R> {
         Ok(!s.needs_permission)
     }
 
+    /// Android lets AutoSync run in the background without battery limits.
+    pub fn battery_unrestricted(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Status {
+            unrestricted: bool,
+        }
+        let s: Status = self.0.run_mobile_plugin("batteryStatus", ()).map_err(|e| anyhow!("{e}"))?;
+        Ok(s.unrestricted)
+    }
+
+    /// Opens Android's prompt to lift the battery limits.
+    pub fn allow_background(&self) -> Result<()> {
+        self.0.run_mobile_plugin::<serde_json::Value>("allowBackground", ()).map_err(|e| anyhow!("{e}"))?;
+        Ok(())
+    }
+
     pub fn write_text(&self, text: &str) -> Result<()> {
         self.clipboard().write(&ClipContent::Text { text: text.to_string() })
     }
@@ -145,11 +159,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>, node: Arc<Node>) {
             }
             match handle.run_mobile_plugin::<Poll>("poll", ()) {
                 Ok(p) => {
-                    if p.send_clip {
-                        if let Err(e) = node.send_clipboard_now().await {
-                            log::warn!("tile send clipboard: {e}");
-                        }
-                    } else if p.resumed {
+                    if p.resumed {
                         node.poll_clipboard().await;
                     }
                     if p.share {

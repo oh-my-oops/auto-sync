@@ -1,5 +1,7 @@
 //! Tauri shell around `autosync_core::Node`: commands for the UI, events to
 //! the UI, tray icon, start at login, notifications.
+#[cfg(target_os = "android")]
+mod android_core;
 mod commands;
 #[cfg(desktop)]
 mod tray;
@@ -7,11 +9,8 @@ mod update;
 
 use std::sync::Arc;
 
-use autosync_core::clipboard::ClipboardBackend;
-use autosync_core::node::{DiscoveryOptions, Node, NodeOptions};
-use autosync_core::{Direction, Event, TransferState};
+use autosync_core::node::Node;
 use tauri::{Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 pub struct AppState {
     pub node: Arc<Node>,
@@ -19,15 +18,22 @@ pub struct AppState {
 
 pub const EVENT: &str = "autosync://event";
 
-fn clipboard_backend(app: &tauri::App) -> Arc<dyn ClipboardBackend> {
+/// Desktop: the core runs inside this app. Android: it already runs on its own
+/// (started by Kotlin's `Core.start` before the UI, see `android_core`).
+fn start_node(app: &tauri::App) -> Result<Arc<Node>, Box<dyn std::error::Error>> {
     #[cfg(desktop)]
     {
-        let _ = app;
-        Arc::new(autosync_core::clipboard::desktop::DesktopClipboard::new())
+        use autosync_core::node::{DiscoveryOptions, NodeOptions};
+        let clipboard = Arc::new(autosync_core::clipboard::desktop::DesktopClipboard::new());
+        let mut opts = NodeOptions::new(app.path().app_data_dir()?, clipboard);
+        opts.discovery = DiscoveryOptions { mdns: true, broadcast: true, known_peers: true, tailscale: true, ..Default::default() };
+        opts.watch_clipboard = true;
+        Ok(Arc::new(tauri::async_runtime::block_on(Node::start(opts))?))
     }
     #[cfg(target_os = "android")]
     {
-        Arc::new(app.state::<tauri_plugin_android_bridge::Bridge<tauri::Wry>>().clipboard())
+        let _ = app;
+        Ok(android_core::node().ok_or("the sync core did not start")?)
     }
 }
 
@@ -40,7 +46,8 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
-/// Forwards core events to the UI and raises system notifications.
+/// Forwards core events to the UI and, on desktop, raises system notifications
+/// (Android: `android_core` does, also without the UI).
 fn forward_events(app: tauri::AppHandle, node: Arc<Node>) {
     let mut rx = node.events();
     tauri::async_runtime::spawn(async move {
@@ -51,49 +58,48 @@ fn forward_events(app: tauri::AppHandle, node: Arc<Node>) {
                 Err(_) => return,
             };
             let _ = app.emit(EVENT, &ev);
-            match &ev {
-                Event::TransferDone { transfer } if transfer.direction == Direction::Receive && transfer.state == TransferState::Done => {
-                    let what = match transfer.files.as_slice() {
-                        [one] => one.rel_path.clone(),
-                        many => format!("{} file", many.len()),
-                    };
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("Đã nhận file")
-                        .body(format!("{what} từ {} — mở AutoSync để xem thư mục", transfer.peer_name))
-                        .show();
-                }
-                #[cfg(mobile)]
-                Event::ClipReceived { clip } => {
-                    let from = node.peers().into_iter().find(|p| p.device_id == clip.origin).map(|p| p.name).unwrap_or_default();
-                    let what = match &clip.content {
-                        autosync_core::ClipContent::Text { text } => text.chars().take(80).collect::<String>(),
-                        autosync_core::ClipContent::Image { width, height, .. } => format!("Ảnh {width}×{height}"),
-                    };
-                    let _ = app.notification().builder().title(format!("Clipboard từ {from}")).body(what).show();
-                }
-                Event::PairRequest { peer, code, .. } => {
-                    show_main(&app);
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("Yêu cầu ghép đôi")
-                        .body(format!("{} muốn ghép đôi — mã {code}", peer.name))
-                        .show();
-                }
-                Event::TransferOffer { transfer } => {
-                    let _ = app
-                        .notification()
-                        .builder()
-                        .title("Có file gửi đến")
-                        .body(format!("{} muốn gửi {} file", transfer.peer_name, transfer.files.len()))
-                        .show();
-                }
-                _ => {}
-            }
+            #[cfg(desktop)]
+            desktop_notification(&app, &ev);
         }
     });
+}
+
+#[cfg(desktop)]
+fn desktop_notification(app: &tauri::AppHandle, ev: &autosync_core::Event) {
+    use autosync_core::{Direction, Event, TransferState};
+    use tauri_plugin_notification::NotificationExt;
+    match ev {
+        Event::TransferDone { transfer } if transfer.direction == Direction::Receive && transfer.state == TransferState::Done => {
+            let what = match transfer.files.as_slice() {
+                [one] => one.rel_path.clone(),
+                many => format!("{} file", many.len()),
+            };
+            let _ = app
+                .notification()
+                .builder()
+                .title("Đã nhận file")
+                .body(format!("{what} từ {} — mở AutoSync để xem thư mục", transfer.peer_name))
+                .show();
+        }
+        Event::PairRequest { peer, code, .. } => {
+            show_main(app);
+            let _ = app
+                .notification()
+                .builder()
+                .title("Yêu cầu ghép đôi")
+                .body(format!("{} muốn ghép đôi — mã {code}", peer.name))
+                .show();
+        }
+        Event::TransferOffer { transfer } => {
+            let _ = app
+                .notification()
+                .builder()
+                .title("Có file gửi đến")
+                .body(format!("{} muốn gửi {} file", transfer.peer_name, transfer.files.len()))
+                .show();
+        }
+        _ => {}
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -120,17 +126,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            let mut opts = NodeOptions::new(data_dir, clipboard_backend(app));
-            opts.discovery = DiscoveryOptions {
-                mdns: true,
-                broadcast: true,
-                known_peers: true,
-                tailscale: cfg!(desktop),
-                ..Default::default()
-            };
-            opts.watch_clipboard = cfg!(desktop);
-            let node = Arc::new(tauri::async_runtime::block_on(Node::start(opts))?);
+            let node = start_node(app)?;
             log::info!("AutoSync {} on port {}", node.device_id(), node.port());
             forward_events(app.handle().clone(), node.clone());
             #[cfg(target_os = "android")]
@@ -181,6 +177,8 @@ pub fn run() {
             commands::take_share,
             commands::share_text,
             commands::pick_files,
+            commands::background_allowed,
+            commands::allow_background,
             update::check_update,
             update::install_update,
         ])

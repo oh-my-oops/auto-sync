@@ -27,14 +27,14 @@ export function useApp(): AppCtx {
   return ctx;
 }
 
-export function PageHeader({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+export function PageHeader({ title, sub, children, actionsClass }: { title: string; sub?: ReactNode; children?: ReactNode; actionsClass?: string }) {
   return (
     <div className="ph">
       <div>
         <h3>{title}</h3>
         {sub && <p>{sub}</p>}
       </div>
-      {children && <div className="actions">{children}</div>}
+      {children && <div className={"actions" + (actionsClass ? " " + actionsClass : "")}>{children}</div>}
     </div>
   );
 }

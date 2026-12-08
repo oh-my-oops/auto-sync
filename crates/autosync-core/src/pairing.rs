@@ -178,11 +178,17 @@ struct Incoming {
     nonce: Nonce,
     expires: Instant,
     stage: Stage,
+    /// The code on screen, once revealed.
+    code: String,
     /// Order of arrival.
     seq: u64,
 }
 
 impl Incoming {
+    fn info(&self) -> PeerInfo {
+        PeerInfo { device_id: self.peer.clone(), name: self.hello.name.clone(), platform: self.hello.platform }
+    }
+
     /// Still waiting for something, so it counts against the limits.
     fn open(&self) -> bool {
         !matches!(self.stage, Stage::Done { .. })
@@ -194,6 +200,14 @@ pub struct Revealed {
     pub peer: PeerInfo,
     pub code: String,
     pub nonce: String,
+}
+
+/// Another device's request waiting for the local user (as in [`crate::Event::PairRequest`]).
+#[derive(Debug, Clone, Serialize)]
+pub struct PairPrompt {
+    pub session: String,
+    pub peer: PeerInfo,
+    pub code: String,
 }
 
 /// Where an incoming session stands when `finish` arrives.
@@ -269,7 +283,7 @@ impl PendingPairs {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         m.insert(
             session.clone(),
-            Incoming { peer: peer.to_string(), cert, hello, from, nonce, expires: now + REVEAL_WITHIN, stage: Stage::Started, seq },
+            Incoming { peer: peer.to_string(), cert, hello, from, nonce, expires: now + REVEAL_WITHIN, stage: Stage::Started, code: String::new(), seq },
         );
         Some(PairStartAnswer { session, commitment })
     }
@@ -283,11 +297,21 @@ impl PendingPairs {
         let s = m.get_mut(session).filter(|s| s.peer == peer && s.expires > now && matches!(s.stage, Stage::Started))?;
         s.stage = Stage::Shown(watch::channel(None).0);
         s.expires = now + ttl;
-        Some(Revealed {
-            peer: PeerInfo { device_id: s.peer.clone(), name: s.hello.name.clone(), platform: s.hello.platform },
-            code: pair_code(peer, responder, &theirs, &s.nonce),
-            nonce: hex::encode(s.nonce),
-        })
+        s.code = pair_code(peer, responder, &theirs, &s.nonce);
+        Some(Revealed { peer: s.info(), code: s.code.clone(), nonce: hex::encode(s.nonce) })
+    }
+
+    /// Prompts on screen that the local user has not answered yet, oldest first.
+    pub fn prompts(&self) -> Vec<PairPrompt> {
+        let m = self.incoming.lock().unwrap();
+        let now = Instant::now();
+        let mut open: Vec<_> = m
+            .iter()
+            .filter(|(_, s)| s.expires > now && matches!(&s.stage, Stage::Shown(d) if d.borrow().is_none()))
+            .map(|(id, s)| (s.seq, PairPrompt { session: id.clone(), peer: s.info(), code: s.code.clone() }))
+            .collect();
+        open.sort_by_key(|(seq, _)| *seq);
+        open.into_iter().map(|(_, p)| p).collect()
     }
 
     /// The local user answered a prompt. Returns the requesting device.

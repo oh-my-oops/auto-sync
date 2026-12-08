@@ -26,7 +26,9 @@ export function QrDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal label="Ghép đôi bằng mã QR" onClose={onClose}>
       <div style={{ fontSize: 17, fontWeight: 600 }}>Quét để ghép đôi</div>
-      <div className="muted small">Trên điện thoại: AutoSync → Thêm → Quét QR</div>
+      <div className="muted small">
+        {state.platform === "android" ? "Trên điện thoại hoặc máy tính bảng kia" : "Trên điện thoại"}: AutoSync → Thiết bị → Quét QR
+      </div>
       <div className="qrbox" aria-label="Mã QR">
         {svg && <div style={{ width: "100%", height: "100%" }} dangerouslySetInnerHTML={{ __html: svg }} />}
       </div>

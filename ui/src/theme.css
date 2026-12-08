@@ -28,8 +28,9 @@ button { font: inherit; color: inherit }
 .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px }
 .muted { color: var(--fg-3) } .small { font-size: 12px }
 .row { display: flex; align-items: center; gap: 12px }
-.grow { flex: 1; min-width: 0 }
+.grow { flex: 1; min-width: 0; overflow-wrap: break-word }
 .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+b.trunc, span.trunc { display: inline-block; max-width: 100%; vertical-align: bottom }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
 
 /* ---------- shell ---------- */
@@ -50,7 +51,8 @@ button { font: inherit; color: inherit }
 .content { padding: 24px 28px 40px; min-width: 0; overflow-y: auto; position: relative }
 .ph { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px }
 .ph h3 { margin: 0; font-size: 20px; letter-spacing: -.015em }
-.ph p { margin: 2px 0 0; color: var(--fg-3); font-size: 13px }
+.ph p { margin: 2px 0 0; color: var(--fg-3); font-size: 13px; overflow-wrap: anywhere }
+.ph > * { min-width: 0; max-width: 100% }
 .actions { display: flex; gap: 8px; flex-wrap: wrap }
 
 /* ---------- atoms ---------- */
@@ -97,14 +99,16 @@ button { font: inherit; color: inherit }
 .toast svg { color: var(--warn); flex: none; margin-top: 1px }
 
 /* ---------- devices ---------- */
-.hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px }
+.hero { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); gap: 16px }
 .radar { position: relative; height: 230px; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border); background: radial-gradient(circle at 50% 55%,rgba(59,130,246,.18),transparent 60%),var(--surface) }
 .radar .ring { position: absolute; left: 50%; top: 55%; border: 1px solid rgba(148,163,184,.14); border-radius: 50%; transform: translate(-50%,-50%) }
 .radar .sweep { position: absolute; left: 50%; top: 55%; width: 340px; height: 340px; transform: translate(-50%,-50%); border-radius: 50%; background: conic-gradient(from 0deg,rgba(59,130,246,.28),transparent 22%); animation: spin 4s linear infinite; -webkit-mask: radial-gradient(circle,#000 0 69%,transparent 70%); mask: radial-gradient(circle,#000 0 69%,transparent 70%) }
 @keyframes spin { to { transform: translate(-50%,-50%) rotate(360deg) } }
-@media (prefers-reduced-motion: reduce) { .radar .sweep { animation: none } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(59,130,246,.45),0 10px 30px -6px #6366f1 } 100% { box-shadow: 0 0 0 14px rgba(59,130,246,0),0 10px 30px -6px #6366f1 } }
+@media (prefers-reduced-motion: reduce) { .radar .sweep, .radar .center { animation: none } }
 .radar .center { position: absolute; left: 50%; top: 55%; transform: translate(-50%,-50%); width: 52px; height: 52px; border-radius: 16px; background: var(--grad); display: grid; place-items: center; box-shadow: 0 0 0 8px rgba(59,130,246,.12),0 10px 30px -6px #6366f1; color: #fff }
-.blip { position: absolute; display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 6px; border-radius: 99px; background: rgba(11,17,32,.85); border: 1px solid var(--border-strong); font-size: 12px; font-weight: 500; backdrop-filter: blur(6px); transform: translate(-50%,-50%); white-space: nowrap }
+.blip { position: absolute; display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 6px; border-radius: 99px; background: rgba(11,17,32,.85); border: 1px solid var(--border-strong); font-size: 12px; font-weight: 500; backdrop-filter: blur(6px); transform: translate(-50%,-50%); white-space: nowrap; max-width: 42% }
+.blip .b { flex: none }
 .blip .b { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3) }
 .radar .cap { position: absolute; left: 16px; top: 14px; font-size: 12px; color: var(--fg-3); display: flex; align-items: center; gap: 6px }
 .radar .cap b { color: var(--fg) }
@@ -112,7 +116,7 @@ button { font: inherit; color: inherit }
 .dropzone.over { border-color: var(--primary); background: rgba(59,130,246,.1) }
 .dropzone .bub { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--primary-soft); color: #93c5fd }
 .dropzone b { font-size: 15px }
-.grid3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px }
+.grid3 { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px }
 .dcard { padding: 16px; display: flex; flex-direction: column; gap: 14px; transition: .2s var(--ease); position: relative }
 .dcard:hover { border-color: var(--border-strong); transform: translateY(-1px) }
 .dcard .top { display: flex; gap: 12px; align-items: center }
@@ -158,7 +162,8 @@ button { font: inherit; color: inherit }
 .cpreview { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 12px; padding: 12px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--border) }
 img.cpreview { display: block; max-width: 100%; margin: 0 auto 12px; padding: 0; object-fit: contain }
 .cthumb { width: 64px; height: 40px; border-radius: 8px; flex: none; object-fit: cover; background: var(--surface-3) }
-.cmeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-3); margin-top: 3px }
+.cmeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-3); margin-top: 3px; white-space: nowrap }
+.cmeta > * { flex: none } .cmeta > .trunc { flex: 0 1 auto; min-width: 0 }
 .cmeta .sep { width: 3px; height: 3px; border-radius: 50%; background: var(--fg-3) }
 .citem .hover-act { opacity: 0; transition: .15s } .citem:hover .hover-act, .citem:focus-within .hover-act { opacity: 1 }
 @media (hover: none) { .citem .hover-act { display: none } }
@@ -177,7 +182,7 @@ img.cpreview { display: block; max-width: 100%; margin: 0 auto 12px; padding: 0;
 .fchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 8px; background: rgba(11,17,32,.5); border: 1px solid var(--border); font-size: 12px; color: var(--fg-2) }
 
 /* ---------- settings ---------- */
-.sgrid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start }
+.sgrid { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 16px; align-items: start }
 .group { padding: 4px 18px }
 .group h4 { margin: 14px 0 4px; font-size: 12px; color: var(--fg-3); text-transform: uppercase; letter-spacing: .06em }
 .srow { display: flex; align-items: center; gap: 16px; padding: 13px 0; border-bottom: 1px solid var(--border) }
@@ -190,24 +195,47 @@ img.cpreview { display: block; max-width: 100%; margin: 0 auto 12px; padding: 0;
 .hrow:last-child { border-bottom: 0 }
 .hic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--fg-2); flex: none }
 .port { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: var(--r); background: var(--bg); border: 1px solid var(--border); margin: 14px 0 6px }
+.port .selectable { min-width: 0; max-width: 100% } .port .mono { min-width: 0; overflow-wrap: anywhere }
 
 /* ---------- mobile (Android, narrow windows) ---------- */
 .bnav { display: none }
-@media (max-width: 1100px) { .grid3 { grid-template-columns: 1fr 1fr } .hero, .sgrid { grid-template-columns: 1fr } }
+@media (max-width: 1100px) { .grid3 { grid-template-columns: repeat(2,minmax(0,1fr)) } .hero, .sgrid { grid-template-columns: minmax(0,1fr) } }
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: 1fr auto }
+  .app { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto }
   .side { display: none }
   .content { padding: 16px 14px 24px }
-  .grid3 { grid-template-columns: 1fr }
+  .grid3 { grid-template-columns: minmax(0,1fr) }
   .ph { flex-direction: column }
-  .radar { height: 190px }
+  /* Devices: "Gửi clipboard" fills the first row, the other actions share the next as tiles. */
+  .actions.quick { width: 100%; gap: 8px }
+  .actions.quick .btn { flex: 1 1 0; min-width: 0; flex-direction: column; height: auto; padding: 10px 4px; gap: 5px; font-size: 12px; border-radius: var(--r) }
+  .actions.quick .btn.primary { order: -1; flex: 1 1 100%; flex-direction: row; justify-content: center; height: 44px; font-size: 14px }
+  /* Radar becomes a compact strip: pulsing icon and status, then the online devices as chips. */
+  .radar { height: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px; background: radial-gradient(circle at 36px 36px,rgba(59,130,246,.2),transparent 120px),var(--surface) }
+  .radar .ring, .radar .sweep { display: none }
+  .radar .center { order: -1; position: relative; left: auto; top: auto; transform: none; width: 44px; height: 44px; border-radius: 14px; flex: none; animation: pulse 2.4s ease-out infinite }
+  .radar .cap { position: static; flex: 1 1 calc(100% - 60px); font-size: 13px }
+  .blip { position: static; transform: none; max-width: 100%; min-width: 0 }
   .bnav { display: grid; grid-template-columns: repeat(4,1fr); height: 72px; background: #111a30; padding: 8px 6px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border) }
   .bnav button { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11.5px; color: var(--fg-3); font-weight: 500; background: none; border: 0; cursor: pointer }
-  .bnav .pill { width: 56px; height: 30px; border-radius: 99px; display: grid; place-items: center }
+  .bnav button { white-space: nowrap; min-width: 0 }
+  .bnav .pill { width: 56px; height: 30px; border-radius: 99px; display: grid; place-items: center; position: relative }
+  .bnav .badge { position: absolute; top: -2px; right: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: var(--primary); color: #fff; font-size: 10.5px; line-height: 17px; text-align: center }
   .bnav .on { color: var(--fg) } .bnav .on .pill { background: var(--primary-soft); color: #93c5fd }
   .toasts { left: 12px; right: 12px; bottom: 84px; max-width: none }
   .scrim { padding: 12px }
   .dialog { padding: 22px 16px }
+  /* Clipboard: search on its own row, filters fill the next; "in clipboard" shows only its tick. */
+  .toolbar > .grow { flex: 1 1 100% }
+  .toolbar .seg { flex: 1 } .seg button { flex: 1 }
+  .citem { gap: 12px; padding: 12px }
+  .citem .chip.c-on { font-size: 0; gap: 0; width: 24px; height: 24px; padding: 0; justify-content: center; flex: none }
+  /* Transfers: name and details get the full width, buttons and chips go under them. */
+  .tline { flex-wrap: wrap; row-gap: 10px }
+  .tline > .grow { flex: 1 1 calc(100% - 54px) }
+  .tline > .grow + * { margin-left: 54px }
+  /* Settings: a wide control (name box, folder) moves under its label instead of squeezing it. */
+  .srow { flex-wrap: wrap; row-gap: 10px } .srow > .grow { flex: 1 1 160px }
 }
 
 /* ---------- Android share sheet (ShareTarget) ---------- */
@@ -219,3 +247,32 @@ img.cpreview { display: block; max-width: 100%; margin: 0 auto 12px; padding: 0;
 .target .dev-ic { width: 46px; height: 46px; border-radius: 50% }
 .target.sel { border-color: var(--primary); background: rgba(37,99,235,.14) }
 .target.off { opacity: .45; cursor: default }
+
+/* ---------- QR scanner (Android): camera behind a transparent webview ---------- */
+html.scanning, html.scanning body, html.scanning #root { background: transparent !important }
+html.scanning #root { visibility: hidden }
+.scan {
+  position: fixed; inset: 0; z-index: 200; visibility: visible;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 36px) 24px calc(env(safe-area-inset-bottom) + 36px);
+  color: #fff; text-align: center;
+}
+.scan-top { display: flex; flex-direction: column; gap: 6px; max-width: 340px; position: relative; z-index: 1 }
+.scan-top b { font-size: 19px; font-weight: 650; letter-spacing: -.01em }
+.scan-top span { font-size: 13.5px; color: rgba(241,245,249,.82); line-height: 1.45 }
+.scan-win {
+  position: relative; width: min(70vw, 290px); aspect-ratio: 1; border-radius: 26px;
+  box-shadow: 0 0 0 100vmax rgba(7,11,20,.66);
+}
+.scan-win .c { position: absolute; width: 38px; height: 38px; border: 4px solid var(--primary); filter: drop-shadow(0 0 6px rgba(59,130,246,.7)) }
+.scan-win .tl { top: -2px; left: -2px; border-right: 0; border-bottom: 0; border-top-left-radius: 26px }
+.scan-win .tr { top: -2px; right: -2px; border-left: 0; border-bottom: 0; border-top-right-radius: 26px }
+.scan-win .bl { bottom: -2px; left: -2px; border-right: 0; border-top: 0; border-bottom-left-radius: 26px }
+.scan-win .br { bottom: -2px; right: -2px; border-left: 0; border-top: 0; border-bottom-right-radius: 26px }
+.scan-win .ray {
+  position: absolute; left: 10%; right: 10%; height: 2px; top: 8%; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #60a5fa, transparent); box-shadow: 0 0 12px 2px rgba(96,165,250,.55);
+  animation: scanray 2.2s var(--ease) infinite alternate;
+}
+@keyframes scanray { to { top: 92% } }
+.scan-x { position: relative; z-index: 1; min-width: 160px; height: 46px; border-radius: 999px; font-size: 15px; justify-content: center; background: rgba(15,23,42,.72); border-color: rgba(148,163,184,.3); backdrop-filter: blur(8px) }

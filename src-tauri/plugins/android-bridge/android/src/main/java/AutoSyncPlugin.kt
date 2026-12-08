@@ -11,7 +11,6 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -52,13 +51,7 @@ data class PendingShare(val paths: List<String>, val text: String?)
 class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
         @Volatile var resumed = false
-        @Volatile var sendClip = false
         @Volatile var pendingShare: PendingShare? = null
-        /** Clipboard read by [ShareActivity] while it had focus (Android 10+ blocks background reads). */
-        @Volatile var captured: Pair<Long, JSObject>? = null
-        @Volatile var running = false
-        private var multicastLock: WifiManager.MulticastLock? = null
-        private var wifiLock: WifiManager.WifiLock? = null
 
         fun clipToJson(ctx: Context, clip: ClipData?): JSObject {
             val out = JSObject()
@@ -95,7 +88,6 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
     private val main = Handler(Looper.getMainLooper())
 
     override fun load(webView: WebView) {
-        running = true
         // Edge-to-edge is enforced on Android 15+: keep the UI clear of the system bars.
         val root = webView.parent as? View ?: webView
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -106,23 +98,22 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
         root.setBackgroundColor(0xFF0B1120.toInt())
         ViewCompat.requestApplyInsets(root)
 
-        // mDNS and UDP broadcast are filtered by the Wi-Fi driver without these locks.
-        val wifi = activity.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        if (multicastLock == null) {
-            multicastLock = wifi.createMulticastLock("autosync-mdns").apply { setReferenceCounted(false); acquire() }
-        }
-        if (wifiLock == null) {
-            @Suppress("DEPRECATION")
-            wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "autosync").apply { setReferenceCounted(false); acquire() }
-        }
-
         val wanted = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT <= 29) wanted.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         // Android 17 local network protection: without it LAN sends fail with EPERM.
         if (Build.VERSION.SDK_INT >= 37) wanted.add("android.permission.ACCESS_LOCAL_NETWORK")
         val missing = wanted.filter { ContextCompat.checkSelfPermission(activity, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) ActivityCompat.requestPermissions(activity, missing.toTypedArray(), 4782)
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(activity, missing.toTypedArray(), 4782)
+        } else {
+            // Once, after the permissions: background sync needs Android to leave the app alone.
+            val prefs = activity.getSharedPreferences("autosync", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("askedBattery", false)) {
+                prefs.edit().putBoolean("askedBattery", true).apply()
+                Core.askIgnoreBatteryOptimizations(activity)
+            }
+        }
         markResumedSoon()
     }
 
@@ -164,9 +155,9 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipToJson(activity, cm.primaryClip)
             }
-            val cap = captured
+            val cap = Core.captured
             if (out.getString("kind") == "none" && cap != null && System.currentTimeMillis() - cap.first < 10_000) {
-                invoke.resolve(cap.second)
+                invoke.resolve(JSObject(cap.second))
             } else {
                 invoke.resolve(out)
             }
@@ -207,10 +198,8 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
     fun poll(invoke: Invoke) {
         val out = JSObject()
         out.put("resumed", resumed)
-        out.put("sendClip", sendClip)
         out.put("share", pendingShare != null)
         resumed = false
-        sendClip = false
         invoke.resolve(out)
     }
 
@@ -229,6 +218,26 @@ class AutoSyncPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("some", false)
         }
         invoke.resolve(out)
+    }
+
+    /** Whether Android lets AutoSync run in the background without battery limits. */
+    @Command
+    fun batteryStatus(invoke: Invoke) {
+        val out = JSObject()
+        out.put("unrestricted", Core.ignoresBatteryOptimizations(activity))
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun allowBackground(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                Core.askIgnoreBatteryOptimizations(activity)
+                invoke.resolve()
+            } catch (e: Exception) {
+                invoke.reject("battery settings: " + e.message)
+            }
+        }
     }
 
     @Command

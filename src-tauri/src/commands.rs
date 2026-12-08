@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use autosync_core::discovery::SourceStatus;
-use autosync_core::pairing::PairSession;
+use autosync_core::pairing::{PairPrompt, PairSession};
 use autosync_core::{ClipItem, Config, Hello, PeerView, TransferView};
 use serde::Serialize;
 use tauri::State;
@@ -24,6 +24,7 @@ pub struct Snapshot {
     transfers: Vec<TransferView>,
     history: Vec<ClipItem>,
     platform: &'static str,
+    pair_requests: Vec<PairPrompt>,
 }
 
 /// Everything the UI shows; called on start and after events.
@@ -38,6 +39,7 @@ pub async fn snapshot(state: State<'_, AppState>) -> R<Snapshot> {
         transfers: n.transfers(),
         history: n.history(200).map_err(e)?,
         platform: if cfg!(target_os = "android") { "android" } else { "desktop" },
+        pair_requests: n.pair_requests(),
     })
 }
 
@@ -181,6 +183,37 @@ pub async fn share_text(app: tauri::AppHandle, state: State<'_, AppState>, text:
     #[cfg(not(target_os = "android"))]
     let _ = (&app, &text);
     state.node.send_clipboard_now().await.map_err(e)
+}
+
+/// Android: does the system let AutoSync run in the background without battery limits?
+/// `None` elsewhere.
+#[tauri::command]
+pub fn background_allowed(app: tauri::AppHandle) -> R<Option<bool>> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        return app.state::<tauri_plugin_android_bridge::Bridge<tauri::Wry>>().battery_unrestricted().map(Some).map_err(e);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(None)
+    }
+}
+
+/// Android: opens the system prompt to lift the battery limits.
+#[tauri::command]
+pub fn allow_background(app: tauri::AppHandle) -> R<()> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        return app.state::<tauri_plugin_android_bridge::Bridge<tauri::Wry>>().allow_background().map_err(e);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err("chỉ dùng trên Android".into())
+    }
 }
 
 /// Android file picker (the dialog plugin returns content:// URIs the core cannot open).

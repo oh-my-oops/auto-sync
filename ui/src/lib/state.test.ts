@@ -39,6 +39,13 @@ describe("snapshot", () => {
     expect(s.pairRequests.length).toBe(1);
     expect(s.warnings.length).toBe(1);
   });
+  test("requests that arrived before the UI started come from the snapshot, once", () => {
+    const req = { session: "s1", peer: { device_id: "x", name: "Phone", platform: "android" as const }, code: "123456" };
+    let s = fromSnapshot(emptyState(), { ...snap, pair_requests: [req] });
+    expect(s.pairRequests).toEqual([req]);
+    s = fromSnapshot(s, { ...snap, pair_requests: [req] });
+    expect(s.pairRequests.length).toBe(1);
+  });
 });
 
 describe("events without data ask for a snapshot", () => {

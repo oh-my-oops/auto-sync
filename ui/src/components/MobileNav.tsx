@@ -12,8 +12,13 @@ export function MobileNav({ screen }: { screen: Screen }) {
         <button key={id} className={screen === id ? "on" : ""} aria-current={screen === id ? "page" : undefined} onClick={() => go(id)}>
           <span className="pill">
             <Icon size={20} strokeWidth={1.8} />
+            {id === "transfers" && active > 0 && (
+              <b className="badge num" aria-label={active + " đang chạy"}>
+                {active}
+              </b>
+            )}
           </span>
-          {id === "transfers" && active > 0 ? label + " · " + active : label}
+          {label}
         </button>
       ))}
     </nav>

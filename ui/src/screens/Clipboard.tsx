@@ -176,9 +176,9 @@ export function Clipboard() {
                   )}
                   <div className="cmeta">
                     <PlatformIcon platform={o.platform} />
-                    {o.name}
+                    <span className="trunc">{o.name}</span>
                     <span className="sep" />
-                    {formatAgo(c.created_at)}
+                    <span>{formatAgo(c.created_at)}</span>
                   </div>
                 </div>
                 {cur ? (
@@ -219,9 +219,9 @@ export function Clipboard() {
           )}
           <div className="cmeta">
             <PlatformIcon platform={origin(preview.origin).platform} />
-            {origin(preview.origin).name}
+            <span className="trunc">{origin(preview.origin).name}</span>
             <span className="sep" />
-            {formatAgo(preview.created_at)}
+            <span>{formatAgo(preview.created_at)}</span>
           </div>
           <div className="act">
             <button className="btn" onClick={() => setPreview(null)}>

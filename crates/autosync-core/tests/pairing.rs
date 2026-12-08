@@ -217,6 +217,33 @@ async fn pairing_with_matching_codes_saves_both_sides() {
     assert!(a.node.paired_peers().iter().any(|p| p.device_id == b.id()));
 }
 
+/// A prompt that is still open can be shown again, e.g. by a UI that started
+/// after the request arrived (Android: the core runs in the background service).
+#[tokio::test]
+async fn open_prompts_are_listed_until_answered_or_cancelled() {
+    let a = start("alpha").await;
+    let mut b = start("beta").await;
+    assert!(b.node.pair_requests().is_empty());
+    let ours = a.node.request_pair(b.addr()).await.unwrap();
+    let (session, code) = pair_request(&mut b).await;
+    let open = b.node.pair_requests();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].session, session);
+    assert_eq!(open[0].code, code);
+    assert_eq!(open[0].peer.device_id, a.id());
+    assert_eq!(open[0].peer.name, "alpha");
+    b.node.respond_pair(&session, false);
+    assert!(b.node.pair_requests().is_empty(), "answered: gone");
+
+    let second = a.node.request_pair(b.addr()).await.unwrap();
+    let (s2, _) = pair_request(&mut b).await;
+    assert_eq!(b.node.pair_requests().len(), 1);
+    b.node.respond_pair(&s2, true);
+    assert!(b.node.pair_requests().is_empty(), "accepted: no longer a prompt");
+    a.node.confirm_pair(&second.session, false);
+    let _ = ours;
+}
+
 #[tokio::test]
 async fn rejected_pairing_saves_nothing() {
     let mut a = start("alpha").await;

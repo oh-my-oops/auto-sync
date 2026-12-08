@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Format, checkPermissions, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
+import { checkPermissions, requestPermissions } from "@tauri-apps/plugin-barcode-scanner";
 import {
-  ClipboardList, FolderOpen, Keyboard, Laptop, Monitor, MonitorSmartphone, QrCode, Radio, RefreshCw, Send, ShieldCheck, Smartphone, Terminal, Unlink, Upload,
+  ClipboardList, FolderOpen, Keyboard, Laptop, Monitor, MonitorSmartphone, QrCode, Radio, RefreshCw, ScanLine, Send, ShieldCheck, Smartphone, Terminal, Unlink, Upload,
 } from "lucide-react";
 import { api, errorText, type PairSession, type PeerView } from "../api";
 import { AddByIpDialog } from "../components/AddByIpDialog";
 import { OutgoingPairDialog } from "../components/PairDialog";
 import { QrDialog, hostOf } from "../components/QrDialog";
+import { QrScanner } from "../components/QrScanner";
 import {
   DeviceIcon, Empty, OnlineStatus, PageHeader, SectionLabel, ViaChip, platformLabel, useApp,
 } from "../components/ui";
@@ -39,6 +40,7 @@ async function pickFiles(android: boolean): Promise<string[]> {
 export function Devices() {
   const { state, go, warn } = useApp();
   const [dialog, setDialog] = useState<"ip" | "qr" | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [pairing, setPairing] = useState<PairSession | null>(null);
   const [over, setOver] = useState<DropTarget>(null);
 
@@ -143,11 +145,22 @@ export function Devices() {
         warn("Cần quyền camera để quét mã QR");
         return;
       }
-      const r = await scan({ formats: [Format.QRCode], windowed: false });
-      setPairing(await api.pairFromQr(r.content));
+      setScanning(true);
     } catch (e) {
-      warn("Không quét/ghép đôi được: " + errorText(e));
+      warn("Không mở được camera: " + errorText(e));
     }
+  };
+  const scanned = async (text: string) => {
+    setScanning(false);
+    try {
+      setPairing(await api.pairFromQr(text));
+    } catch (e) {
+      warn("Không ghép đôi được: " + errorText(e));
+    }
+  };
+  const scanClosed = (e: unknown) => {
+    setScanning(false);
+    if (e) warn("Không quét được mã QR: " + errorText(e));
   };
 
   const sendClipboard = async () => {
@@ -162,22 +175,21 @@ export function Devices() {
 
   return (
     <>
-      <PageHeader title="Thiết bị" sub={sub}>
+      <PageHeader title="Thiết bị" sub={sub} actionsClass="quick">
         <button className="btn" onClick={() => setDialog("ip")}>
           <Keyboard size={18} />
           Thêm bằng IP
         </button>
-        {state.platform === "android" ? (
+        {state.platform === "android" && (
           <button className="btn" onClick={() => void scanQr()}>
-            <QrCode size={18} />
+            <ScanLine size={18} />
             Quét QR
           </button>
-        ) : (
-          <button className="btn" onClick={() => setDialog("qr")}>
-            <QrCode size={18} />
-            Mã QR
-          </button>
         )}
+        <button className="btn" onClick={() => setDialog("qr")}>
+          <QrCode size={18} />
+          Mã QR
+        </button>
         <button className="btn primary" onClick={() => void sendClipboard()}>
           <ClipboardList size={18} />
           Gửi clipboard
@@ -252,6 +264,7 @@ export function Devices() {
       )}
 
       {dialog === "qr" && <QrDialog onClose={() => setDialog(null)} />}
+      {scanning && <QrScanner onResult={(t) => void scanned(t)} onClose={scanClosed} />}
       {dialog === "ip" && (
         <AddByIpDialog
           onClose={() => setDialog(null)}
@@ -345,7 +358,8 @@ function Radar({ sources, online }: { sources: number; online: PeerView[] }) {
             key={p.device_id}
             className="blip"
             style={{
-              left: "calc(50% + " + Math.round(dx) + "px)",
+              // Clamped so a blip never sits half outside a narrow radar.
+              left: "clamp(25%, calc(50% + " + Math.round(dx) + "px), 75%)",
               top: "calc(55% + " + Math.round(dy) + "px)",
               ...(p.paired ? {} : { borderStyle: "dashed", color: "var(--fg-3)" }),
             }}
@@ -353,8 +367,10 @@ function Radar({ sources, online }: { sources: number; online: PeerView[] }) {
             <span className="b">
               <DeviceIconSmall platform={p.platform} />
             </span>
-            {p.name}
-            {!p.paired && " · máy lạ"}
+            <span className="trunc">
+              {p.name}
+              {!p.paired && " · máy lạ"}
+            </span>
           </div>
         );
       })}

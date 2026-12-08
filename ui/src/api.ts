@@ -127,6 +127,8 @@ export interface Snapshot {
   transfers: TransferView[];
   history: ClipItem[];
   platform: "desktop" | "android";
+  /** Other devices' requests still waiting for an answer. */
+  pair_requests?: { session: string; peer: PeerInfo; code: string }[];
 }
 
 /** A newer release (src-tauri/src/update.rs). */
@@ -163,6 +165,9 @@ export const api = {
   takeShare: () => invoke<SharedItems | null>("take_share"),
   shareText: (text: string) => invoke<ClipItem>("share_text", { text }),
   pickFilesAndroid: () => invoke<string[]>("pick_files"),
+  /** Android: may AutoSync run in the background without battery limits? `null` elsewhere. */
+  backgroundAllowed: () => invoke<boolean | null>("background_allowed"),
+  allowBackground: () => invoke<void>("allow_background"),
 };
 
 /** Files (copied to the app cache) or text shared into AutoSync from another app. */
