@@ -1,11 +1,26 @@
 # Changelog
 
-## v0.2.1 [2026-12-07]
+## v0.2.2 [2026-12-08]
 
-Sửa popup ghép đôi bị tràn ra ngoài màn hình điện thoại.
+Android chạy nền thật sự: nhận clipboard, file và yêu cầu ghép đôi cả khi đã đóng app hay vừa khởi động lại máy. Kèm sửa lỗi quét QR và nhiều chỗ giao diện trên điện thoại.
+
+### Thêm
+- Android: phần đồng bộ chạy trong dịch vụ nền, không cần mở app. Vuốt tắt app, khởi động lại máy hay cập nhật app thì AutoSync vẫn tự chạy lại.
+- Android: thông báo khi nhận clipboard, nhận xong file, có file gửi đến hoặc có máy xin ghép đôi. Mở app lên là thấy ngay popup nhập mã của máy đang chờ ghép đôi.
+- Android: Cài đặt → "Không giới hạn pin" để Android không tắt AutoSync khi máy nghỉ (app cũng hỏi một lần khi mở).
+- Điện thoại và tablet có nút "Mã QR" để máy khác quét ghép đôi, không chỉ máy tính như trước.
+- Màn hình quét QR mới: khung ngắm, chữ hướng dẫn và nút Hủy.
 
 ### Sửa
-- Popup ghép đôi trên điện thoại giờ nằm gọn trong màn hình: thấy đủ 6 số và hai nút "Từ chối" / "Mã khớp, đồng ý". Popup mã QR, thêm máy bằng IP và xem clipboard cũng vừa màn hình; popup dài thì cuộn được.
+- Android: mở camera quét QR không còn làm app bị tắt.
+- Android: app không còn bị tắt đột ngột khi Android tự chạy lại dịch vụ nền lúc app đang ở nền (hay gặp trên OPPO).
+- Android: cài AutoSync lên máy mới cùng tài khoản Google không còn chép "danh tính" của máy cũ sang, khiến hai máy bị coi là một ("đây là chính máy này"). Máy đã bị: xoá dữ liệu AutoSync trên máy mới rồi ghép đôi lại.
+- Giao diện điện thoại: popup ghép đôi, mã QR, thêm bằng IP và xem clipboard nằm gọn trong màn hình; tên máy, đường dẫn và địa chỉ dài không còn tràn ra ngoài.
+- Màn Thiết bị trên điện thoại gọn hơn: nút "Gửi clipboard" to một hàng, các nút khác xếp đều; radar thành một dải không bị cắt.
+- Android: mục Tailscale trong Cài đặt không còn báo "Đang tắt" khi Tailscale đang chạy. Điện thoại không tự dò được máy qua Tailscale, nhưng máy tính tìm thấy điện thoại và đồng bộ qua Tailscale vẫn chạy.
+
+### Khác
+- Bản 0.2.1 không được phát hành; mọi thay đổi của nó nằm trong bản này.
 
 ## v0.2.0 [2026-12-04]
 
